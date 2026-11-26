@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Loader2, ArrowUpDown } from 'lucide-react';
 
 export const DataTable = ({
   columns,
@@ -9,47 +9,88 @@ export const DataTable = ({
   searchPlaceholder = 'Search records...',
   emptyMessage = 'No records found.',
   pageSize = 10,
+  filters = [],
   actions,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(1);
+  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
 
-  const filteredData = useMemo(() => {
-    if (!searchTerm.trim()) return data;
-    const lower = searchTerm.toLowerCase();
-    return data.filter((row) =>
-      columns.some((col) => {
-        const val = typeof col.accessor === 'function' ? col.accessor(row) : row[col.accessor];
-        return val !== null && val !== undefined && String(val).toLowerCase().includes(lower);
-      })
-    );
-  }, [data, searchTerm, columns]);
+  const handleSort = (accessor) => {
+    if (!accessor || typeof accessor === 'function') return;
+    setSortConfig((prev) => ({
+      key: accessor,
+      direction: prev.key === accessor && prev.direction === 'asc' ? 'desc' : 'asc',
+    }));
+  };
 
-  const totalPages = Math.max(1, Math.ceil(filteredData.length / pageSize));
+  const processedData = useMemo(() => {
+    let result = data;
+    if (searchTerm.trim()) {
+      const lower = searchTerm.toLowerCase();
+      result = result.filter((row) =>
+        columns.some((col) => {
+          const val = typeof col.accessor === 'function' ? col.accessor(row) : row[col.accessor];
+          return val !== null && val !== undefined && String(val).toLowerCase().includes(lower);
+        })
+      );
+    }
+
+    if (sortConfig.key) {
+      result = [...result].sort((a, b) => {
+        const valA = a[sortConfig.key] ?? '';
+        const valB = b[sortConfig.key] ?? '';
+        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
+        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
+        return 0;
+      });
+    }
+    return result;
+  }, [data, searchTerm, columns, sortConfig]);
+
+  const totalPages = Math.max(1, Math.ceil(processedData.length / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const paginatedData = filteredData.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const paginatedData = processedData.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      {(searchable || actions) && (
-        <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-          {searchable ? (
-            <div className="relative w-full sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchTerm}
+      {(searchable || filters.length > 0 || actions) && (
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            {searchable && (
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={searchPlaceholder}
+                  className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-blue-800 focus:outline-none focus:ring-1 focus:ring-blue-800"
+                />
+              </div>
+            )}
+            {filters.map((f, idx) => (
+              <select
+                key={idx}
+                value={f.value}
                 onChange={(e) => {
-                  setSearchTerm(e.target.value);
+                  f.onChange(e.target.value);
                   setPage(1);
                 }}
-                placeholder={searchPlaceholder}
-                className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-blue-800 focus:outline-none focus:ring-1 focus:ring-blue-800"
-              />
-            </div>
-          ) : (
-            <div />
-          )}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-800 focus:outline-none"
+              >
+                <option value="">{f.label}</option>
+                {f.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            ))}
+          </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
@@ -59,8 +100,19 @@ export const DataTable = ({
           <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
             <tr>
               {columns.map((col, idx) => (
-                <th key={idx} className="whitespace-nowrap px-4 py-3">
-                  {col.header}
+                <th
+                  key={idx}
+                  onClick={() => col.accessor && col.header !== 'Actions' && handleSort(col.accessor)}
+                  className={`whitespace-nowrap px-4 py-3 ${
+                    col.accessor && col.header !== 'Actions' ? 'cursor-pointer select-none hover:text-slate-800' : ''
+                  }`}
+                >
+                  <div className="inline-flex items-center gap-1">
+                    <span>{col.header}</span>
+                    {col.accessor && col.header !== 'Actions' && typeof col.accessor === 'string' && (
+                      <ArrowUpDown className="h-3 w-3 opacity-40" />
+                    )}
+                  </div>
                 </th>
               ))}
             </tr>
@@ -96,11 +148,11 @@ export const DataTable = ({
         </table>
       </div>
 
-      {!loading && filteredData.length > pageSize && (
+      {!loading && processedData.length > pageSize && (
         <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
           <span>
             Showing {(currentPage - 1) * pageSize + 1} to{' '}
-            {Math.min(currentPage * pageSize, filteredData.length)} of {filteredData.length}
+            {Math.min(currentPage * pageSize, processedData.length)} of {processedData.length}
           </span>
           <div className="flex items-center gap-1">
             <button

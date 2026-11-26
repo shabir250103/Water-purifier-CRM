@@ -9,6 +9,7 @@ export const Users = () => {
   const [tab, setTab] = useState('users');
   const [users, setUsers] = useState([]);
   const [logs, setLogs] = useState([]);
+  const [roleFilter, setRoleFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({ username: '', email: '', password: '', role: 'office_staff', phone: '' });
@@ -69,7 +70,25 @@ export const Users = () => {
       {tab === 'users' && (
         <DataTable
           loading={loading}
-          data={users}
+          data={users.filter((u) => !roleFilter || u.role === roleFilter)}
+          searchPlaceholder="Search users by username, email..."
+          filters={[
+            {
+              label: 'All Roles',
+              value: roleFilter,
+              onChange: setRoleFilter,
+              options: [
+                { value: 'super_admin', label: 'Super Admin' },
+                { value: 'admin', label: 'Admin' },
+                { value: 'sales_executive', label: 'Sales Executive' },
+                { value: 'office_staff', label: 'Office Staff' },
+                { value: 'inventory_manager', label: 'Inventory Manager' },
+                { value: 'service_manager', label: 'Service Manager' },
+                { value: 'technician', label: 'Technician' },
+                { value: 'accountant', label: 'Accountant' },
+              ],
+            },
+          ]}
           columns={[
             { header: 'Username', accessor: 'username', render: (r) => <span className="font-semibold text-slate-900">{r.username}</span> },
             { header: 'Email', accessor: 'email' },

@@ -8,6 +8,8 @@ import { FormModal } from '../components/ui/FormModal';
 export const Products = () => {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
     product_code: '', name: '', brand: '', category: 'DOMESTIC_RO',
@@ -54,7 +56,40 @@ export const Products = () => {
         </button>
       </div>
 
-      <DataTable columns={columns} data={products} loading={loading} searchPlaceholder="Search by SKU, name, brand..." />
+      <DataTable
+        columns={columns}
+        data={products.filter((p) => (!categoryFilter || p.category === categoryFilter) && (!typeFilter || p.product_type === typeFilter))}
+        loading={loading}
+        searchPlaceholder="Search by SKU, name, brand..."
+        filters={[
+          {
+            label: 'All Categories',
+            value: categoryFilter,
+            onChange: setCategoryFilter,
+            options: [
+              { value: 'DOMESTIC_RO', label: 'Domestic RO' },
+              { value: 'COMMERCIAL_RO', label: 'Commercial RO' },
+              { value: 'INDUSTRIAL_RO', label: 'Industrial RO' },
+              { value: 'UV_PURIFIER', label: 'UV Purifier' },
+              { value: 'RO_UV_UF', label: 'RO + UV + UF' },
+              { value: 'SEDIMENT_FILTER', label: 'Sediment Filter' },
+              { value: 'CARBON_FILTER', label: 'Carbon Filter' },
+              { value: 'RO_MEMBRANE', label: 'RO Membrane' },
+              { value: 'PUMP', label: 'Booster Pump' },
+            ],
+          },
+          {
+            label: 'All Types',
+            value: typeFilter,
+            onChange: setTypeFilter,
+            options: [
+              { value: 'PURIFIER', label: 'Water Purifier' },
+              { value: 'CONSUMABLE', label: 'Consumable / Filter' },
+              { value: 'SPARE_PART', label: 'Spare Part' },
+            ],
+          },
+        ]}
+      />
 
       <FormModal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Add Purifier or Spare Part">
         <form onSubmit={handleSubmit} className="space-y-4">

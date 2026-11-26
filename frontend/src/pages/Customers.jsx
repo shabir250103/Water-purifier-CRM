@@ -8,6 +8,8 @@ import { FormModal } from '../components/ui/FormModal';
 export const Customers = () => {
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [siteModalOpen, setSiteModalOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
@@ -87,7 +89,37 @@ export const Customers = () => {
         </button>
       </div>
 
-      <DataTable columns={columns} data={customers} loading={loading} searchPlaceholder="Search by name, phone, code..." />
+      <DataTable
+        columns={columns}
+        data={customers.filter((c) => (!categoryFilter || c.category === categoryFilter) && (!statusFilter || c.status === statusFilter))}
+        loading={loading}
+        searchPlaceholder="Search by name, phone, code..."
+        filters={[
+          {
+            label: 'All Categories',
+            value: categoryFilter,
+            onChange: setCategoryFilter,
+            options: [
+              { value: 'individual', label: 'Individual / Residential' },
+              { value: 'commercial', label: 'Commercial' },
+              { value: 'office', label: 'Office / Corporate' },
+              { value: 'hospital', label: 'Hospital' },
+              { value: 'school', label: 'School' },
+              { value: 'industrial', label: 'Industrial' },
+            ],
+          },
+          {
+            label: 'All Statuses',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+              { value: 'lead', label: 'Lead' },
+            ],
+          },
+        ]}
+      />
 
       <FormModal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Add Water Purifier Customer">
         {error && <p className="mb-3 text-sm text-red-600">{error}</p>}

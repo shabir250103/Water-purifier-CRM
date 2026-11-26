@@ -8,6 +8,8 @@ export const WaterTests = () => {
   const [tests, setTests] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [sourceFilter, setSourceFilter] = useState('');
+  const [techFilter, setTechFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({ customer: '', water_source: 'borewell', input_tds: '', output_tds: '', ph_value: '7.2', hardness: '', test_notes: '' });
 
@@ -58,7 +60,36 @@ export const WaterTests = () => {
         </button>
       </div>
 
-      <DataTable columns={columns} data={tests} loading={loading} searchPlaceholder="Search by test code or customer..." />
+      <DataTable
+        columns={columns}
+        data={tests.filter((t) => (!sourceFilter || t.water_source === sourceFilter) && (!techFilter || t.recommended_technology === techFilter))}
+        loading={loading}
+        searchPlaceholder="Search by test code or customer..."
+        filters={[
+          {
+            label: 'All Water Sources',
+            value: sourceFilter,
+            onChange: setSourceFilter,
+            options: [
+              { value: 'corporation', label: 'Corporation Water' },
+              { value: 'borewell', label: 'Borewell' },
+              { value: 'tanker', label: 'Tanker Water' },
+              { value: 'open_well', label: 'Open Well' },
+            ],
+          },
+          {
+            label: 'All Recommendations',
+            value: techFilter,
+            onChange: setTechFilter,
+            options: [
+              { value: 'UV', label: 'UV Purifier' },
+              { value: 'RO_UV', label: 'RO + UV' },
+              { value: 'RO_UV_UF', label: 'RO + UV + UF' },
+              { value: 'RO_SOFTENER', label: 'RO + Softener' },
+            ],
+          },
+        ]}
+      />
 
       <FormModal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Record Water Quality Test">
         <form onSubmit={handleSubmit} className="space-y-4">
