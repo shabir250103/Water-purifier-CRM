@@ -717,6 +717,54 @@ class ERPDashboardViewSet(viewsets.ViewSet):
         stocks = Stock.objects.all()
         low_stock_items = sum(1 for s in stocks if s.is_low_stock)
 
+        # Real Chart Data Aggregations
+        from django.db.models.functions import TruncMonth
+        monthly_invoices = (
+            Invoice.objects.filter(is_active=True, canceled=False)
+            .annotate(month=TruncMonth("doc_date"))
+            .values("month")
+            .annotate(revenue=Sum("grand_total"), count=Count("id"))
+            .order_by("month")
+        )[:6]
+        monthly_revenue_chart = [
+            {
+                "month": item["month"].strftime("%b %Y") if item["month"] else "Unknown",
+                "revenue": float(item["revenue"] or 0),
+                "invoices": item["count"],
+            }
+            for item in monthly_invoices
+        ]
+
+        service_by_status = [
+            {"status": row["workflow_status"] or "NEW", "count": row["count"]}
+            for row in ServiceCall.objects.filter(is_active=True).values("workflow_status").annotate(count=Count("id"))
+        ]
+
+        service_by_category = [
+            {"category": (row["service_category"] or "repair").replace("_", " ").title(), "count": row["count"]}
+            for row in ServiceCall.objects.filter(is_active=True).values("service_category").annotate(count=Count("id"))
+        ]
+
+        customer_by_category = [
+            {"category": (row["category"] or "individual").title(), "count": row["count"]}
+            for row in Customer.objects.filter(is_active=True).values("category").annotate(count=Count("id"))
+        ]
+
+        product_by_category = [
+            {"category": (row["category"] or "DOMESTIC_RO").replace("_", " ").title(), "count": row["count"]}
+            for row in Product.objects.filter(is_active=True).values("category").annotate(count=Count("id"))
+        ]
+
+        technician_performance = []
+        for t in Technician.objects.filter(is_active=True)[:8]:
+            completed = ServiceCall.objects.filter(assigned_technician=t, workflow_status__in=["RESOLVED", "CLOSED"]).count()
+            active = ServiceCall.objects.filter(assigned_technician=t).exclude(workflow_status__in=["RESOLVED", "CLOSED", "CANCELLED"]).count()
+            technician_performance.append({
+                "name": t.name,
+                "completed": completed,
+                "active": active,
+            })
+
         return Response({
             "cards": {
                 "total_customers": total_customers,
@@ -730,5 +778,13 @@ class ERPDashboardViewSet(viewsets.ViewSet):
                 "amc_expiring_soon": amc_expiring_soon,
                 "warranty_expiring_soon": warranty_expiring_soon,
                 "low_stock_items": low_stock_items,
+            },
+            "charts": {
+                "monthly_revenue": monthly_revenue_chart,
+                "service_by_status": service_by_status,
+                "service_by_category": service_by_category,
+                "customer_by_category": customer_by_category,
+                "product_by_category": product_by_category,
+                "technician_performance": technician_performance,
             }
         }, status=status.HTTP_200_OK)
