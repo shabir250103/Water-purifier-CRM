@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  Droplets, LayoutDashboard, Users, FlaskConical, Package, TrendingUp,
-  Warehouse, Wrench, Cpu, ShieldCheck, Receipt, BarChart3, Settings,
-  LogOut, Menu, X, Bell
+  Droplets, LayoutDashboard, Users, FlaskConical, Package, Target, MessageSquare,
+  FileSpreadsheet, ShoppingCart, Warehouse, Truck, Wrench, Cpu, ShieldCheck,
+  BellRing, Receipt, CreditCard, BarChart3, UserCog, History, LogOut, Menu, X, Bell
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -15,22 +15,58 @@ export const Layout = () => {
   const role = user?.role || 'office_staff';
   const isAdmin = user?.is_superuser || ['super_admin', 'admin'].includes(role);
 
-  const navItems = [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ['*'] },
-    { to: '/customers', label: 'Customers & Sites', icon: Users, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff', 'service_manager'] },
-    { to: '/water-tests', label: 'Water Quality Tests', icon: FlaskConical, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff', 'service_manager', 'technician'] },
-    { to: '/products', label: 'Purifier Catalogue', icon: Package, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff', 'inventory_manager', 'service_manager'] },
-    { to: '/sales', label: 'Sales Pipeline', icon: TrendingUp, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff'] },
-    { to: '/inventory', label: 'Inventory & Stock', icon: Warehouse, roles: ['super_admin', 'admin', 'inventory_manager', 'technician'] },
-    { to: '/installations', label: 'Installations & Units', icon: Cpu, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
-    { to: '/service-calls', label: 'Service Tickets', icon: Wrench, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
-    { to: '/amc', label: 'AMC & Maintenance', icon: ShieldCheck, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'sales_executive'] },
-    { to: '/finance', label: 'Finance & Invoices', icon: Receipt, roles: ['super_admin', 'admin', 'accountant', 'office_staff'] },
-    { to: '/reports', label: 'Reports', icon: BarChart3, roles: ['super_admin', 'admin', 'accountant', 'service_manager', 'inventory_manager'] },
-    { to: '/users', label: 'Users & Audit', icon: Settings, roles: ['super_admin', 'admin'] },
+  const navGroups = [
+    {
+      title: 'Overview',
+      items: [
+        { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ['*'] },
+      ],
+    },
+    {
+      title: 'CRM & Sales',
+      items: [
+        { to: '/customers', label: 'Customers & Sites', icon: Users, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff', 'service_manager'] },
+        { to: '/water-tests', label: 'Water Quality Tests', icon: FlaskConical, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff', 'service_manager', 'technician'] },
+        { to: '/leads', label: 'Leads', icon: Target, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff'] },
+        { to: '/enquiries', label: 'Enquiries', icon: MessageSquare, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff'] },
+        { to: '/quotations', label: 'Quotations', icon: FileSpreadsheet, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff'] },
+        { to: '/sales-orders', label: 'Sales Orders', icon: ShoppingCart, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff'] },
+      ],
+    },
+    {
+      title: 'Catalogue & Inventory',
+      items: [
+        { to: '/products', label: 'Purifier Catalogue', icon: Package, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff', 'inventory_manager', 'service_manager'] },
+        { to: '/inventory', label: 'Warehouse Stock', icon: Warehouse, roles: ['super_admin', 'admin', 'inventory_manager'] },
+        { to: '/technician-stock', label: 'Technician Van Stock', icon: Truck, roles: ['super_admin', 'admin', 'inventory_manager', 'service_manager', 'technician'] },
+      ],
+    },
+    {
+      title: 'Field Service & AMC',
+      items: [
+        { to: '/installations', label: 'Installations', icon: Wrench, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
+        { to: '/equipment', label: 'Equipment & Serials', icon: Cpu, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
+        { to: '/service-calls', label: 'Service Tickets', icon: Wrench, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
+        { to: '/amc', label: 'AMC Contracts', icon: ShieldCheck, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'sales_executive'] },
+        { to: '/maintenance', label: 'Reminders & Claims', icon: BellRing, roles: ['super_admin', 'admin', 'office_staff', 'service_manager'] },
+      ],
+    },
+    {
+      title: 'Finance & Analytics',
+      items: [
+        { to: '/finance', label: 'Invoices', icon: Receipt, roles: ['super_admin', 'admin', 'accountant', 'office_staff'] },
+        { to: '/payments', label: 'Payments', icon: CreditCard, roles: ['super_admin', 'admin', 'accountant', 'office_staff'] },
+        { to: '/reports', label: 'Reports', icon: BarChart3, roles: ['super_admin', 'admin', 'accountant', 'service_manager', 'inventory_manager'] },
+      ],
+    },
+    {
+      title: 'Administration',
+      items: [
+        { to: '/users', label: 'Users', icon: UserCog, roles: ['super_admin', 'admin'] },
+        { to: '/audit-logs', label: 'Audit Logs', icon: History, roles: ['super_admin', 'admin'] },
+      ],
+    },
   ];
-
-  const visibleNav = navItems.filter((item) => isAdmin || item.roles.includes('*') || item.roles.includes(role));
 
   const handleLogout = () => {
     logout();
@@ -39,7 +75,6 @@ export const Layout = () => {
 
   return (
     <div className="flex min-h-screen bg-slate-50">
-      {/* Mobile Sidebar Overlay */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden"
@@ -47,13 +82,12 @@ export const Layout = () => {
         />
       )}
 
-      {/* Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-blue-950 text-white transition-transform duration-200 lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-blue-900 px-5">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-blue-900 px-5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-500 text-white shadow-sm">
               <Droplets className="h-5 w-5" />
@@ -70,31 +104,44 @@ export const Layout = () => {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+          {navGroups.map((group) => {
+            const visibleItems = group.items.filter((item) => isAdmin || item.roles.includes('*') || item.roles.includes(role));
+            if (visibleItems.length === 0) return null;
             return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === '/'}
-                onClick={() => setSidebarOpen(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                    isActive
-                      ? 'bg-teal-600 text-white shadow-sm'
-                      : 'text-blue-100/80 hover:bg-blue-900/60 hover:text-white'
-                  }`
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </NavLink>
+              <div key={group.title}>
+                <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-wider text-blue-300/60">
+                  {group.title}
+                </p>
+                <div className="space-y-0.5">
+                  {visibleItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        end={item.to === '/'}
+                        onClick={() => setSidebarOpen(false)}
+                        className={({ isActive }) =>
+                          `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                            isActive
+                              ? 'bg-teal-600 text-white shadow-sm'
+                              : 'text-blue-100/80 hover:bg-blue-900/60 hover:text-white'
+                          }`
+                        }
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
 
-        <div className="border-t border-blue-900 p-4">
+        <div className="shrink-0 border-t border-blue-900 p-4">
           <div className="mb-3 rounded-lg bg-blue-900/50 p-3">
             <p className="text-xs font-semibold text-white truncate">{user?.username || 'User'}</p>
             <p className="text-[11px] text-teal-300 capitalize">{user?.role_display || role.replace('_', ' ')}</p>
@@ -112,7 +159,6 @@ export const Layout = () => {
         </div>
       </aside>
 
-      {/* Main Content */}
       <div className="flex flex-1 flex-col min-w-0">
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
           <div className="flex items-center gap-3">

@@ -7,14 +7,22 @@ import { Dashboard } from './pages/Dashboard';
 import { Customers } from './pages/Customers';
 import { WaterTests } from './pages/WaterTests';
 import { Products } from './pages/Products';
-import { Sales } from './pages/Sales';
+import { Leads } from './pages/Leads';
+import { Enquiries } from './pages/Enquiries';
+import { Quotations } from './pages/Quotations';
+import { SalesOrders } from './pages/SalesOrders';
 import { Inventory } from './pages/Inventory';
+import { TechnicianStock } from './pages/TechnicianStock';
 import { Installations } from './pages/Installations';
+import { Equipment } from './pages/Equipment';
 import { ServiceCalls } from './pages/ServiceCalls';
 import { AMCWarranty } from './pages/AMCWarranty';
+import { Maintenance } from './pages/Maintenance';
 import { Finance } from './pages/Finance';
+import { Payments } from './pages/Payments';
 import { Reports } from './pages/Reports';
 import { Users } from './pages/Users';
+import { AuditLogs } from './pages/AuditLogs';
 
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth();
@@ -44,14 +52,22 @@ export function App() {
             <Route path="customers" element={<Customers />} />
             <Route path="water-tests" element={<WaterTests />} />
             <Route path="products" element={<Products />} />
-            <Route path="sales" element={<Sales />} />
+            <Route path="leads" element={<Leads />} />
+            <Route path="enquiries" element={<Enquiries />} />
+            <Route path="quotations" element={<Quotations />} />
+            <Route path="sales-orders" element={<SalesOrders />} />
             <Route path="inventory" element={<Inventory />} />
+            <Route path="technician-stock" element={<TechnicianStock />} />
             <Route path="installations" element={<Installations />} />
+            <Route path="equipment" element={<Equipment />} />
             <Route path="service-calls" element={<ServiceCalls />} />
             <Route path="amc" element={<AMCWarranty />} />
+            <Route path="maintenance" element={<Maintenance />} />
             <Route path="finance" element={<Finance />} />
+            <Route path="payments" element={<Payments />} />
             <Route path="reports" element={<Reports />} />
             <Route path="users" element={<Users />} />
+            <Route path="audit-logs" element={<AuditLogs />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
