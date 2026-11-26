@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Pencil, FileText } from 'lucide-react';
+import { Plus, Pencil, FileText, Wrench } from 'lucide-react';
 import apiClient from '../api/client';
 import { DataTable } from '../components/ui/DataTable';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -93,6 +93,21 @@ export const SalesOrders = () => {
     }
   };
 
+  const handleConvertToInstallation = async (row) => {
+    try {
+      const res = await apiClient.post('/installations/', {
+        customer: row.customer,
+        customer_site: row.customer_site || null,
+        sales_order: row.id,
+        status: 'scheduled',
+        notes: `Scheduled from Sales Order ${row.sales_order_num}`,
+      });
+      setMsg(`Installation ${res.data.installation_num || ''} created from Sales Order ${row.sales_order_num}.`);
+    } catch (err) {
+      setMsg(err.response?.data?.error || 'Could not create installation.');
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
@@ -140,9 +155,14 @@ export const SalesOrders = () => {
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
                 {r.status !== 'Closed' && r.status !== 'Canceled' && (
-                  <button onClick={() => handleConvertToInvoice(r.id)} className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-teal-700">
-                    <FileText className="h-3.5 w-3.5" /> Invoice
-                  </button>
+                  <>
+                    <button onClick={() => handleConvertToInvoice(r.id)} className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2 py-1 text-xs font-medium text-white hover:bg-teal-700">
+                      <FileText className="h-3.5 w-3.5" /> Invoice
+                    </button>
+                    <button onClick={() => handleConvertToInstallation(r)} className="inline-flex items-center gap-1 rounded-lg bg-blue-900 px-2 py-1 text-xs font-medium text-white hover:bg-blue-800">
+                      <Wrench className="h-3.5 w-3.5" /> To Install
+                    </button>
+                  </>
                 )}
               </div>
             ),

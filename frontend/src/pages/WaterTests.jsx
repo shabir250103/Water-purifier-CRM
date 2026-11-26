@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, FlaskConical, Pencil, Eye } from 'lucide-react';
+import { Plus, FlaskConical, Pencil, Eye, ArrowRightCircle } from 'lucide-react';
 import apiClient from '../api/client';
 import { DataTable } from '../components/ui/DataTable';
 import { FormModal } from '../components/ui/FormModal';
@@ -25,6 +25,7 @@ export const WaterTests = () => {
 
   const [recDrawer, setRecDrawer] = useState(false);
   const [recData, setRecData] = useState(null);
+  const [msg, setMsg] = useState('');
 
   const fetchData = () => {
     setLoading(true);
@@ -74,6 +75,27 @@ export const WaterTests = () => {
     setRecData(res.data);
   };
 
+  const handleConvertToQuotation = async (row) => {
+    try {
+      const recRes = await apiClient.get(`/water-tests/${row.id}/recommendation/`);
+      const topProduct = (recRes.data.matching_products || [])[0];
+      const items = topProduct
+        ? [{ line_num: 1, item: topProduct.id, quantity: 1, price: topProduct.price, tax_percent: topProduct.gst_rate || 18 }]
+        : [];
+      const qRes = await apiClient.post('/quotations/', {
+        customer: row.customer,
+        customer_site: row.customer_site || null,
+        water_test: row.id,
+        status: 'Open',
+        installation_charges: 1500,
+        items,
+      });
+      setMsg(`Converted Water Test ${row.test_code} to Quotation ${qRes.data.quotation_num || ''}.`);
+    } catch (err) {
+      setMsg(err.response?.data?.error || 'Could not convert water test to quotation.');
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const payload = {
@@ -116,6 +138,9 @@ export const WaterTests = () => {
           <button onClick={() => openEdit(r)} title="Edit Water Test" className="rounded-lg border border-blue-200 bg-blue-50 p-1.5 text-blue-800 hover:bg-blue-100">
             <Pencil className="h-3.5 w-3.5" />
           </button>
+          <button onClick={() => handleConvertToQuotation(r)} className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2 py-1 text-xs font-medium text-white hover:bg-teal-700">
+            <ArrowRightCircle className="h-3.5 w-3.5" /> To Quotation
+          </button>
         </div>
       ),
     },
@@ -132,6 +157,8 @@ export const WaterTests = () => {
           <Plus className="h-4 w-4" /> New Water Test
         </button>
       </div>
+
+      {msg && <div className="rounded-lg border border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-800">{msg}</div>}
 
       <DataTable
         columns={columns}

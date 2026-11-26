@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Pencil } from 'lucide-react';
+import { Plus, Pencil, ArrowRightCircle, FlaskConical } from 'lucide-react';
 import apiClient from '../api/client';
 import { DataTable } from '../components/ui/DataTable';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -58,6 +58,31 @@ export const Leads = () => {
     fetchAll();
   };
 
+  const handleConvertToEnquiry = async (row) => {
+    try {
+      await apiClient.post('/enquiries/', {
+        customer: row.customer,
+        status: 'open',
+        remarks: row.notes || `Converted from Lead #${row.id} (${row.source || 'Direct'})`,
+      });
+      await apiClient.patch(`/leads/${row.id}/`, { stage: 'CONTACTED' });
+      setMsg(`Lead #${row.id} converted to Enquiry.`);
+      fetchAll();
+    } catch (err) {
+      setMsg(err.response?.data?.error || 'Conversion failed.');
+    }
+  };
+
+  const handleConvertToWaterTest = async (row) => {
+    try {
+      await apiClient.patch(`/leads/${row.id}/`, { stage: 'WATER_TEST_PENDING' });
+      setMsg(`Lead #${row.id} moved to Water Test Pending. Open Water Quality Tests to record TDS.`);
+      fetchAll();
+    } catch (err) {
+      setMsg(err.response?.data?.error || 'Update failed.');
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
@@ -103,9 +128,21 @@ export const Leads = () => {
             header: 'Actions',
             accessor: 'id',
             render: (r) => (
-              <button onClick={() => openEdit(r)} title="Edit Lead" className="rounded-lg border border-blue-200 bg-blue-50 p-1.5 text-blue-800 hover:bg-blue-100">
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button onClick={() => openEdit(r)} title="Edit Lead" className="rounded-lg border border-blue-200 bg-blue-50 p-1.5 text-blue-800 hover:bg-blue-100">
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                {r.stage !== 'WON' && r.stage !== 'LOST' && (
+                  <>
+                    <button onClick={() => handleConvertToEnquiry(r)} className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2 py-1 text-xs font-medium text-white hover:bg-teal-700">
+                      <ArrowRightCircle className="h-3.5 w-3.5" /> To Enquiry
+                    </button>
+                    <button onClick={() => handleConvertToWaterTest(r)} className="inline-flex items-center gap-1 rounded-lg bg-blue-900 px-2 py-1 text-xs font-medium text-white hover:bg-blue-800">
+                      <FlaskConical className="h-3.5 w-3.5" /> Water Test
+                    </button>
+                  </>
+                )}
+              </div>
             ),
           },
         ]}
