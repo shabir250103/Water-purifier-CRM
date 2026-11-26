@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Play, CheckCircle, Lock, Plus, UserPlus, PackageMinus } from 'lucide-react';
+import { Play, CheckCircle, Lock, Plus, UserPlus, PackageMinus, Pencil } from 'lucide-react';
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { DataTable } from '../components/ui/DataTable';
@@ -18,6 +18,7 @@ export const ServiceCalls = () => {
   const [msg, setMsg] = useState('');
 
   const [createModal, setCreateModal] = useState(false);
+  const [editingTicketId, setEditingTicketId] = useState(null);
   const [createForm, setCreateForm] = useState({ customer: '', equipment: 'Water Purifier', service_category: 'repair', priority: 'M', problem_description: '' });
 
   const [assignModal, setAssignModal] = useState(null);
@@ -48,16 +49,34 @@ export const ServiceCalls = () => {
 
   useEffect(() => { fetchAll(); }, [isTechnician]);
 
+  const openEditTicket = (row) => {
+    setEditingTicketId(row.id);
+    setCreateForm({
+      customer: row.customer || '',
+      equipment: row.equipment || 'Water Purifier',
+      service_category: row.service_category || 'repair',
+      priority: row.priority || 'M',
+      problem_description: row.problem_description || '',
+    });
+    setCreateModal(true);
+  };
+
   const handleCreate = async (e) => {
     e.preventDefault();
     try {
-      await apiClient.post('/service-calls/', createForm);
+      if (editingTicketId) {
+        await apiClient.patch(`/service-calls/${editingTicketId}/`, createForm);
+        setMsg('Service ticket updated.');
+      } else {
+        await apiClient.post('/service-calls/', createForm);
+        setMsg('Service ticket created.');
+      }
       setCreateModal(false);
+      setEditingTicketId(null);
       setCreateForm({ customer: '', equipment: 'Water Purifier', service_category: 'repair', priority: 'M', problem_description: '' });
-      setMsg('Service ticket created.');
       fetchAll();
     } catch (err) {
-      setMsg(err.response?.data?.error || 'Failed to create ticket.');
+      setMsg(err.response?.data?.error || 'Failed to save ticket.');
     }
   };
 
@@ -136,6 +155,11 @@ export const ServiceCalls = () => {
       accessor: 'id',
       render: (r) => (
         <div className="flex flex-wrap gap-1.5">
+          {!isTechnician && !r.is_locked && (
+            <button onClick={() => openEditTicket(r)} title="Edit Ticket" className="rounded-lg border border-blue-200 bg-blue-50 p-1 text-blue-800 hover:bg-blue-100">
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          )}
           {!isTechnician && !r.is_locked && r.workflow_status === 'NEW' && (
             <button onClick={() => setAssignModal(r)} className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-xs text-white hover:bg-indigo-700">
               <UserPlus className="h-3 w-3" /> Assign

@@ -1,20 +1,40 @@
 import React, { useEffect, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Pencil, SlidersHorizontal } from 'lucide-react';
 import apiClient from '../api/client';
 import { DataTable } from '../components/ui/DataTable';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { FormModal } from '../components/ui/FormModal';
+
+const EMPTY_PROD = {
+  product_code: '', name: '', brand: '', model_number: '', category: 'DOMESTIC_RO',
+  product_type: 'PURIFIER', cost_price: '', price: '', gst_rate: '18',
+  hsn_code: '84212190', warranty_months: '12', description: ''
+};
+
+const EMPTY_SPEC = {
+  purification_technology: 'RO + UV + UF + TDS Controller',
+  storage_capacity_litres: '12.00',
+  purification_rate_lph: '15.00',
+  membrane_type: '75 GPD Thin Film Composite',
+  filter_stages: 6,
+  max_input_tds_ppm: 2000,
+  power_consumption_watts: '60W',
+  installation_type: 'Wall Mount / Counter Top',
+};
 
 export const Products = () => {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({
-    product_code: '', name: '', brand: '', category: 'DOMESTIC_RO',
-    product_type: 'PURIFIER', cost_price: '', price: '', gst_rate: '18', warranty_months: '12'
-  });
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(EMPTY_PROD);
+
+  const [specModal, setSpecModal] = useState(null);
+  const [specForm, setSpecForm] = useState(EMPTY_SPEC);
+  const [msg, setMsg] = useState('');
 
   const fetchProducts = () => {
     setLoading(true);
@@ -25,11 +45,58 @@ export const Products = () => {
 
   useEffect(() => { fetchProducts(); }, []);
 
+  const openCreate = () => {
+    setEditingId(null);
+    setForm(EMPTY_PROD);
+    setModalOpen(true);
+  };
+
+  const openEdit = (row) => {
+    setEditingId(row.id);
+    setForm({
+      product_code: row.product_code || '',
+      name: row.name || row.product_name || '',
+      brand: row.brand || '',
+      model_number: row.model_number || '',
+      category: row.category || 'DOMESTIC_RO',
+      product_type: row.product_type || 'PURIFIER',
+      cost_price: row.cost_price || '',
+      price: row.price || '',
+      gst_rate: row.gst_rate || '18',
+      hsn_code: row.hsn_code || '',
+      warranty_months: row.warranty_months || '12',
+      description: row.description || '',
+    });
+    setModalOpen(true);
+  };
+
+  const openSpecs = (row) => {
+    setSpecModal(row);
+    if (row.specifications) {
+      setSpecForm({ ...EMPTY_SPEC, ...row.specifications });
+    } else {
+      setSpecForm(EMPTY_SPEC);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    await apiClient.post('/products/', form);
+    if (editingId) {
+      await apiClient.patch(`/products/${editingId}/`, form);
+      setMsg('Product updated successfully.');
+    } else {
+      await apiClient.post('/products/', form);
+      setMsg('Product added to catalogue.');
+    }
     setModalOpen(false);
-    setForm({ product_code: '', name: '', brand: '', category: 'DOMESTIC_RO', product_type: 'PURIFIER', cost_price: '', price: '', gst_rate: '18', warranty_months: '12' });
+    fetchProducts();
+  };
+
+  const handleSaveSpecs = async (e) => {
+    e.preventDefault();
+    await apiClient.post(`/products/${specModal.id}/specifications/`, specForm);
+    setSpecModal(null);
+    setMsg('Purifier specifications saved.');
     fetchProducts();
   };
 
@@ -42,6 +109,22 @@ export const Products = () => {
     { header: 'GST', accessor: 'gst_rate', render: (r) => `${r.gst_rate}%` },
     { header: 'Warranty', accessor: 'warranty_months', render: (r) => `${r.warranty_months} mo` },
     { header: 'Status', accessor: 'is_active', render: (r) => <StatusBadge status={r.is_active ? 'active' : 'inactive'} /> },
+    {
+      header: 'Actions',
+      accessor: 'id',
+      render: (r) => (
+        <div className="flex items-center gap-1.5">
+          <button onClick={() => openEdit(r)} title="Edit Product" className="rounded-lg border border-blue-200 bg-blue-50 p-1.5 text-blue-800 hover:bg-blue-100">
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          {r.product_type === 'PURIFIER' && (
+            <button onClick={() => openSpecs(r)} title="Purifier Specs" className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100">
+              <SlidersHorizontal className="h-3.5 w-3.5" /> Specs
+            </button>
+          )}
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -49,12 +132,14 @@ export const Products = () => {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-slate-900">Water Purifier & Spares Catalogue</h2>
-          <p className="text-sm text-slate-500">Manage RO/UV/UF purifiers, membranes, sediment filters, pumps, and accessories.</p>
+          <p className="text-sm text-slate-500">Manage RO/UV/UF purifiers, technical specifications, membranes, filters, and spare parts.</p>
         </div>
-        <button onClick={() => setModalOpen(true)} className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">
+        <button onClick={openCreate} className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">
           <Plus className="h-4 w-4" /> Add Product
         </button>
       </div>
+
+      {msg && <div className="rounded-lg border border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-800">{msg}</div>}
 
       <DataTable
         columns={columns}
@@ -91,23 +176,29 @@ export const Products = () => {
         ]}
       />
 
-      <FormModal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Add Purifier or Spare Part">
+      <FormModal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={editingId ? 'Edit Product' : 'Add Purifier or Spare Part'} maxWidth="max-w-2xl">
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Product Code / SKU *</label>
-              <input required value={form.product_code} onChange={(e) => setForm({ ...form, product_code: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <input required value={form.product_code} onChange={(e) => setForm({ ...form, product_code: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono" />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Brand</label>
               <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Model Number</label>
+              <input value={form.model_number} onChange={(e) => setForm({ ...form, model_number: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
           </div>
+
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">Product Name *</label>
             <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Category</label>
               <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
@@ -135,24 +226,81 @@ export const Products = () => {
                 <option value="ACCESSORY">Accessory</option>
               </select>
             </div>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Selling Price *</label>
-              <input type="number" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <label className="mb-1 block text-xs font-semibold text-slate-600">HSN Code</label>
+              <input value={form.hsn_code} onChange={(e) => setForm({ ...form, hsn_code: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Cost Price (₹)</label>
+              <input type="number" step="0.01" value={form.cost_price} onChange={(e) => setForm({ ...form, cost_price: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">GST %</label>
-              <input type="number" value={form.gst_rate} onChange={(e) => setForm({ ...form, gst_rate: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Selling Price (₹) *</label>
+              <input type="number" step="0.01" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">GST Rate (%)</label>
+              <input type="number" step="0.01" value={form.gst_rate} onChange={(e) => setForm({ ...form, gst_rate: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Warranty (Mo)</label>
               <input type="number" value={form.warranty_months} onChange={(e) => setForm({ ...form, warranty_months: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
           </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Description</label>
+            <textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setModalOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button>
-            <button type="submit" className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white">Save Product</button>
+            <button type="submit" className="rounded-lg bg-blue-900 px-5 py-2 text-sm font-semibold text-white">
+              {editingId ? 'Update Product' : 'Save Product'}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      {/* Purifier Technical Specifications Modal */}
+      <FormModal isOpen={!!specModal} onClose={() => setSpecModal(null)} title={`Technical Specifications — ${specModal?.product_name || ''}`} maxWidth="max-w-2xl">
+        <form onSubmit={handleSaveSpecs} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Purification Technology *</label>
+              <input required value={specForm.purification_technology} onChange={(e) => setSpecForm({ ...specForm, purification_technology: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Storage Capacity (Litres)</label>
+              <input type="number" step="0.1" value={specForm.storage_capacity_litres} onChange={(e) => setSpecForm({ ...specForm, storage_capacity_litres: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Purification Rate (LPH)</label>
+              <input type="number" step="0.1" value={specForm.purification_rate_lph} onChange={(e) => setSpecForm({ ...specForm, purification_rate_lph: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Membrane Specification</label>
+              <input value={specForm.membrane_type} onChange={(e) => setSpecForm({ ...specForm, membrane_type: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Filter Stages</label>
+              <input type="number" value={specForm.filter_stages} onChange={(e) => setSpecForm({ ...specForm, filter_stages: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Max Input TDS (ppm)</label>
+              <input type="number" value={specForm.max_input_tds_ppm} onChange={(e) => setSpecForm({ ...specForm, max_input_tds_ppm: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Installation Type</label>
+              <input value={specForm.installation_type} onChange={(e) => setSpecForm({ ...specForm, installation_type: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setSpecModal(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button>
+            <button type="submit" className="rounded-lg bg-teal-600 px-5 py-2 text-sm font-semibold text-white">Save Specifications</button>
           </div>
         </form>
       </FormModal>
