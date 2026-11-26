@@ -7,9 +7,11 @@ from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from django_filters.rest_framework import DjangoFilterBackend
 from decimal import Decimal
 
 from .models import (
+    CustomerSite, WaterQualityTest, PurifierSpecification, ProductComponent,
     Inquiry, InquiryLine, InquiryActivity,
     Quotation, QuotationLine,
     SalesOrder, SalesOrderLine,
@@ -33,6 +35,9 @@ from .models import (
     DocFlowLink,
 )
 from .serializers import (
+    CustomerSiteSerializer, CustomerDetailSerializer,
+    PurifierSpecificationSerializer, ProductComponentSerializer,
+    WaterQualityTestSerializer,
     InquirySerializer, InquiryLineSerializer, InquiryActivitySerializer,
     QuotationSerializer, QuotationLineSerializer,
     SalesOrderSerializer, SalesOrderLineSerializer,
@@ -80,18 +85,194 @@ class SoftModelViewSet(viewsets.ModelViewSet):
 
 
 class CustomerViewSet(SoftModelViewSet):
-    queryset = Customer.objects.all()
+    queryset = Customer.objects.all().order_by("-id")
     serializer_class = CustomerSerializer
     permission_classes = [IsAuthenticated]
-    filter_backends = [filters.SearchFilter]
-    search_fields = ["name", "phone", "email", "code"]
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
+    filterset_fields = ["category", "status", "city", "branch", "customer_type"]
+    search_fields = ["name", "phone", "alt_phone", "email", "code", "contact_person", "gstin"]
+    ordering_fields = ["name", "code", "created_at"]
+
+    def get_serializer_class(self):
+        if self.action in ["retrieve", "history"]:
+            return CustomerDetailSerializer
+        return CustomerSerializer
+
+    @action(detail=True, methods=["get", "post"], url_path="sites")
+    def sites(self, request, pk=None):
+        """
+        GET: List all installation sites for this customer.
+        POST: Register a new installation site for this customer.
+        """
+        customer = self.get_object()
+        if request.method == "GET":
+            sites = customer.sites.filter(is_active=True)
+            serializer = CustomerSiteSerializer(sites, many=True)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+
+        data = request.data.copy()
+        data["customer"] = customer.id
+        serializer = CustomerSiteSerializer(data=data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=["get"], url_path="water-tests")
+    def water_tests(self, request, pk=None):
+        """List all water quality tests conducted for this customer."""
+        customer = self.get_object()
+        tests = customer.water_tests.filter(is_active=True).order_by("-test_date")
+        serializer = WaterQualityTestSerializer(tests, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="history")
+    def history(self, request, pk=None):
+        """
+        Comprehensive 360-degree customer profile view:
+        sites, water tests, quotations, orders, service calls, equipment.
+        """
+        customer = self.get_object()
+        serializer = CustomerDetailSerializer(customer)
+        data = serializer.data
+
+        # Add recent quotation and order counts
+        data["quotations_count"] = customer.quotation_set.filter(is_active=True).count()
+        data["sales_orders_count"] = customer.salesorder_set.filter(is_active=True).count()
+        data["equipment_count"] = customer.equipment.filter(is_active=True).count()
+        data["service_calls_count"] = customer.service_calls.filter(is_active=True).count()
+
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class CustomerSiteViewSet(SoftModelViewSet):
+    """ViewSet for managing customer installation sites."""
+    queryset = CustomerSite.objects.filter(is_active=True).order_by("-is_primary", "id")
+    serializer_class = CustomerSiteSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
+    filterset_fields = ["customer", "water_source", "city", "is_primary"]
+    search_fields = ["site_name", "contact_person", "contact_number", "city", "customer__name"]
+    ordering_fields = ["site_name", "created_at"]
 
 
 class ProductViewSet(SoftModelViewSet):
+    """
+    Water Purifier Product Catalogue ViewSet.
+    Supports purifiers, consumables, membranes, pumps, and spare parts.
+    """
     queryset = Product.objects.all().order_by("id")
     serializer_class = ProductSerializer
-    filter_backends = [filters.SearchFilter]
-    search_fields = ["product_code", "brand", "series", "model_number", "description"]
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
+    filterset_fields = ["category", "product_type", "brand", "is_active"]
+    search_fields = ["product_code", "name", "brand", "series", "model_number", "description", "category"]
+    ordering_fields = ["product_code", "price", "warranty_months", "created_at"]
+
+    @action(detail=True, methods=["get", "post", "put"], url_path="specifications")
+    def specifications(self, request, pk=None):
+        """Manage technical specifications for a purifier product."""
+        product = self.get_object()
+        specs = getattr(product, "specifications", None)
+
+        if request.method == "GET":
+            if not specs:
+                return Response({"detail": "No specifications found for this product."}, status=status.HTTP_404_NOT_FOUND)
+            serializer = PurifierSpecificationSerializer(specs)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+
+        data = request.data.copy()
+        data["product"] = product.id
+
+        if specs:
+            serializer = PurifierSpecificationSerializer(specs, data=data, partial=True)
+        else:
+            serializer = PurifierSpecificationSerializer(data=data)
+
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_200_OK if specs else status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=["get", "post"], url_path="components")
+    def components(self, request, pk=None):
+        """List or add spare parts / filters to a purifier's Bill of Materials (BOM)."""
+        product = self.get_object()
+
+        if request.method == "GET":
+            components = product.components.all()
+            serializer = ProductComponentSerializer(components, many=True)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+
+        data = request.data.copy()
+        data["purifier"] = product.id
+        serializer = ProductComponentSerializer(data=data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurifierSpecificationViewSet(viewsets.ModelViewSet):
+    """CRUD operations for purifier technical specifications."""
+    queryset = PurifierSpecification.objects.all().select_related("product")
+    serializer_class = PurifierSpecificationSerializer
+    permission_classes = [IsAuthenticated]
+
+
+class ProductComponentViewSet(viewsets.ModelViewSet):
+    """CRUD operations for purifier components (BOM)."""
+    queryset = ProductComponent.objects.all().select_related("purifier", "component")
+    serializer_class = ProductComponentSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend]
+    filterset_fields = ["purifier", "component"]
+
+
+class WaterQualityTestViewSet(SoftModelViewSet):
+    """
+    Water Quality Testing and Recommendation Engine ViewSet.
+    """
+    queryset = WaterQualityTest.objects.all().order_by("-test_date", "-id")
+    serializer_class = WaterQualityTestSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
+    filterset_fields = ["customer", "customer_site", "water_source", "recommended_technology"]
+    search_fields = ["test_code", "customer__name", "technician_name", "water_source"]
+    ordering_fields = ["test_date", "input_tds", "created_at"]
+
+    @action(detail=True, methods=["get"], url_path="recommendation")
+    def recommendation(self, request, pk=None):
+        """
+        Detailed water quality analysis and recommended products matching the tested water.
+        """
+        test = self.get_object()
+        matching_products = Product.objects.filter(is_active=True)
+
+        if test.recommended_technology in ["UV", "UF"]:
+            matching_products = matching_products.filter(category__in=["UV_PURIFIER", "UF_PURIFIER"])
+        elif test.recommended_technology == "RO_UV":
+            matching_products = matching_products.filter(category__in=["RO_UV", "DOMESTIC_RO"])
+        elif test.recommended_technology == "RO_UV_UF":
+            matching_products = matching_products.filter(category__in=["RO_UV_UF", "DOMESTIC_RO", "COMMERCIAL_RO"])
+        elif test.recommended_technology in ["WATER_SOFTENER", "RO_SOFTENER"]:
+            matching_products = matching_products.filter(category__in=["WATER_SOFTENER", "COMMERCIAL_RO", "INDUSTRIAL_RO"])
+
+        products_data = ProductSerializer(matching_products[:6], many=True).data
+
+        return Response({
+            "test_code": test.test_code,
+            "customer_name": test.customer.name,
+            "water_source": test.get_water_source_display(),
+            "input_tds": test.input_tds,
+            "output_tds": test.output_tds,
+            "hardness": test.hardness,
+            "ph_value": test.ph_value,
+            "recommended_technology": test.recommended_technology,
+            "recommended_technology_display": test.get_recommended_technology_display(),
+            "customer_summary": test.customer_summary,
+            "matching_products": products_data
+        }, status=status.HTTP_200_OK)
 
 
 class CompanyViewSet(viewsets.ModelViewSet):

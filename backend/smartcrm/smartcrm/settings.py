@@ -116,9 +116,16 @@ WSGI_APPLICATION = 'smartcrm.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.0/ref/settings/#databases
 
+IS_TESTING = 'test' in sys.argv
+
+if IS_TESTING:
+    PASSWORD_HASHERS = [
+        'django.contrib.auth.hashers.MD5PasswordHasher',
+    ]
+
 DB_ENGINE = os.getenv('DB_ENGINE', 'postgresql').lower()
 
-if DB_ENGINE == 'sqlite3' or DB_ENGINE == 'sqlite':
+if IS_TESTING or DB_ENGINE == 'sqlite3' or DB_ENGINE == 'sqlite':
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
@@ -273,7 +280,7 @@ STATICFILES_STORAGE = "django.contrib.staticfiles.storage.StaticFilesStorage"
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Production security settings
-IS_PRODUCTION = os.getenv('PRODUCTION', 'False').lower() in ('true', '1', 'yes')
+IS_PRODUCTION = not IS_TESTING and os.getenv('PRODUCTION', 'False').lower() in ('true', '1', 'yes')
 
 if IS_PRODUCTION:
     # Security header settings

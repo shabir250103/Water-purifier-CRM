@@ -18,15 +18,106 @@ class SoftDeleteModel(models.Model):
         abstract = True
 
 
-class User(AbstractUser):
-    ROLE_CHOICES = (
-        ('admin', 'Admin'),
-        ('user', 'User'),
-    )
-    role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='user')
+class Branch(SoftDeleteModel):
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=30, unique=True)
+    address = models.TextField(blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=20, blank=True, null=True)
+    phone = models.CharField(max_length=30, blank=True, null=True)
+    email = models.EmailField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = "Branches"
 
     def __str__(self):
-        return f"{self.username} ({self.role})"
+        return f"{self.name} ({self.code})"
+
+
+class User(AbstractUser):
+    ROLE_SUPER_ADMIN = 'super_admin'
+    ROLE_ADMIN = 'admin'
+    ROLE_SALES_EXECUTIVE = 'sales_executive'
+    ROLE_OFFICE_STAFF = 'office_staff'
+    ROLE_INVENTORY_MANAGER = 'inventory_manager'
+    ROLE_SERVICE_MANAGER = 'service_manager'
+    ROLE_TECHNICIAN = 'technician'
+    ROLE_ACCOUNTANT = 'accountant'
+    ROLE_USER = 'user'
+
+    ROLE_CHOICES = (
+        (ROLE_SUPER_ADMIN, 'Super Admin'),
+        (ROLE_ADMIN, 'Admin'),
+        (ROLE_SALES_EXECUTIVE, 'Sales Executive'),
+        (ROLE_OFFICE_STAFF, 'Office Staff'),
+        (ROLE_INVENTORY_MANAGER, 'Inventory Manager'),
+        (ROLE_SERVICE_MANAGER, 'Service Manager'),
+        (ROLE_TECHNICIAN, 'Technician'),
+        (ROLE_ACCOUNTANT, 'Accountant'),
+        (ROLE_USER, 'User'),
+    )
+
+    role = models.CharField(max_length=30, choices=ROLE_CHOICES, default=ROLE_OFFICE_STAFF)
+    phone = models.CharField(max_length=30, blank=True, null=True)
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True, related_name='users')
+    is_technician = models.BooleanField(default=False)
+
+    @property
+    def is_admin_user(self):
+        return self.is_superuser or self.role in [self.ROLE_SUPER_ADMIN, self.ROLE_ADMIN]
+
+    @property
+    def is_sales_user(self):
+        return self.is_admin_user or self.role in [self.ROLE_SALES_EXECUTIVE, self.ROLE_OFFICE_STAFF]
+
+    @property
+    def is_service_manager_user(self):
+        return self.is_admin_user or self.role == self.ROLE_SERVICE_MANAGER
+
+    @property
+    def is_service_user(self):
+        return self.is_service_manager_user or self.role == self.ROLE_TECHNICIAN or self.is_technician
+
+    @property
+    def is_inventory_user(self):
+        return self.is_admin_user or self.role == self.ROLE_INVENTORY_MANAGER
+
+    @property
+    def is_accountant_user(self):
+        return self.is_admin_user or self.role == self.ROLE_ACCOUNTANT
+
+    def __str__(self):
+        return f"{self.username} ({self.get_role_display()})"
+
+
+class AuditLog(models.Model):
+    ACTION_CHOICES = (
+        ('LOGIN', 'User Login'),
+        ('LOGOUT', 'User Logout'),
+        ('CREATE', 'Record Created'),
+        ('UPDATE', 'Record Updated'),
+        ('DELETE', 'Record Deleted'),
+        ('STATUS_CHANGE', 'Status Changed'),
+        ('APPROVAL', 'Approved'),
+        ('STOCK_MOVE', 'Stock Movement'),
+        ('PAYMENT', 'Payment Recorded'),
+    )
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='audit_logs')
+    action = models.CharField(max_length=50, choices=ACTION_CHOICES)
+    model_name = models.CharField(max_length=100, blank=True, null=True)
+    object_id = models.CharField(max_length=100, blank=True, null=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"{self.timestamp:%Y-%m-%d %H:%M} - {self.user} - {self.action} on {self.model_name}:{self.object_id}"
 
 
 # ============================================================
@@ -35,6 +126,21 @@ class User(AbstractUser):
 
 
 class Customer(SoftDeleteModel):
+    CATEGORY_CHOICES = [
+        ("individual", "Individual / Residential"),
+        ("commercial", "Commercial"),
+        ("office", "Office / Corporate"),
+        ("hospital", "Hospital / Healthcare"),
+        ("school", "School / Educational Institution"),
+        ("industrial", "Industrial"),
+    ]
+    STATUS_CHOICES = [
+        ("active", "Active"),
+        ("inactive", "Inactive"),
+        ("lead", "Lead"),
+        ("suspended", "Suspended"),
+    ]
+
     code = models.CharField(
         max_length=20,
         unique=True,
@@ -45,23 +151,31 @@ class Customer(SoftDeleteModel):
     name = models.CharField(max_length=255)
     contact_person = models.CharField(max_length=255, blank=True, null=True)
     phone = models.CharField(max_length=50, blank=True, null=True)
+    alt_phone = models.CharField(max_length=50, blank=True, null=True)
     email = models.EmailField(blank=True, null=True)
     gstin = models.CharField(max_length=15, blank=True, null=True)
     credit = models.PositiveIntegerField(default=0)
     outstanding = models.CharField(max_length=50, default="₹0.00")
 
-    # ✅ Date of Birth
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default="individual")
+    source = models.CharField(max_length=50, blank=True, null=True, help_text="e.g. Website, Referral, Walk-in")
+    assigned_sales_exec = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_customers")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active")
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True, related_name="customers")
+
+    # Date of Birth
     dob = models.DateField(
         null=True, 
         blank=True,
         help_text="Date of Birth in YYYY-MM-DD format"
     )
 
-    # 🏠 Address breakdown (matches your frontend)
+    # Billing Address
     door_no = models.CharField(max_length=50, blank=True, null=True)
     street = models.CharField(max_length=255, blank=True, null=True)
     area = models.CharField(max_length=255, blank=True, null=True)
     city = models.CharField(max_length=255, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
     pincode = models.CharField(max_length=10, blank=True, null=True)
 
     customer_type = models.CharField(
@@ -86,17 +200,84 @@ class Customer(SoftDeleteModel):
         return f"{self.code or '(No Code)'} - {self.name}"
 
 
+class CustomerSite(SoftDeleteModel):
+    """Multiple installation sites per customer."""
+    WATER_SOURCE_CHOICES = [
+        ("corporation", "Corporation / Municipal Water"),
+        ("borewell", "Borewell Water"),
+        ("tanker", "Tanker Water"),
+        ("open_well", "Open Well"),
+        ("other", "Other Source"),
+    ]
+
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name="sites")
+    site_name = models.CharField(max_length=150, help_text="e.g. Main Kitchen, 2nd Floor Office, Plant 1")
+    contact_person = models.CharField(max_length=255, blank=True, null=True)
+    contact_number = models.CharField(max_length=50, blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    door_no = models.CharField(max_length=50, blank=True, null=True)
+    street = models.CharField(max_length=255, blank=True, null=True)
+    area = models.CharField(max_length=255, blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=20, blank=True, null=True)
+    water_source = models.CharField(max_length=50, choices=WATER_SOURCE_CHOICES, default="corporation")
+    latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    is_primary = models.BooleanField(default=False)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-is_primary", "id"]
+
+    def __str__(self):
+        return f"{self.customer.name} - {self.site_name} ({self.city or 'No City'})"
+
+
 class Product(SoftDeleteModel):
+    CATEGORY_CHOICES = [
+        ("DOMESTIC_RO", "Domestic RO Purifier"),
+        ("COMMERCIAL_RO", "Commercial RO System"),
+        ("INDUSTRIAL_RO", "Industrial RO Plant"),
+        ("UV_PURIFIER", "UV Water Purifier"),
+        ("UF_PURIFIER", "UF Water Purifier"),
+        ("RO_UV", "RO + UV Purifier"),
+        ("RO_UV_UF", "RO + UV + UF Purifier"),
+        ("WATER_SOFTENER", "Water Softener"),
+        ("RO_MEMBRANE", "RO Membrane"),
+        ("SEDIMENT_FILTER", "Sediment Filter"),
+        ("CARBON_FILTER", "Carbon Filter"),
+        ("PUMP", "Booster Pump"),
+        ("SPARE_PARTS", "Spare Parts"),
+        ("ACCESSORIES", "Accessories"),
+    ]
+    PRODUCT_TYPE_CHOICES = [
+        ("PURIFIER", "Water Purifier"),
+        ("CONSUMABLE", "Filter / Membrane Consumable"),
+        ("SPARE_PART", "Spare Part"),
+        ("ACCESSORY", "Accessory"),
+        ("SERVICE", "Service / Labour"),
+    ]
+
     product_code = models.CharField(max_length=50, unique=True)
+    name = models.CharField(max_length=255, blank=True, null=True)
     brand = models.CharField(max_length=100, blank=True, null=True)
     series = models.CharField(max_length=100, blank=True, null=True)
     model_number = models.CharField(max_length=100, blank=True, null=True)
-    price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default="DOMESTIC_RO")
+    product_type = models.CharField(max_length=30, choices=PRODUCT_TYPE_CHOICES, default="PURIFIER")
+
+    cost_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18.0)
+    hsn_code = models.CharField(max_length=15, blank=True, null=True)
+    warranty_months = models.PositiveIntegerField(default=12)
+
     voltage = models.DecimalField(max_digits=6, decimal_places=2, default=0)
     capacity = models.DecimalField(max_digits=8, decimal_places=2, default=0)
-    warranty_months = models.PositiveIntegerField(default=0)
     filled_weight = models.DecimalField(max_digits=8, decimal_places=2, blank=True, null=True)
-    hsn_code = models.CharField(max_length=8, blank=True, null=True)
     dimension_l = models.DecimalField(max_digits=8, decimal_places=2, blank=True, null=True)
     dimension_w = models.DecimalField(max_digits=8, decimal_places=2, blank=True, null=True)
     dimension_h = models.DecimalField(max_digits=8, decimal_places=2, blank=True, null=True)
@@ -104,16 +285,135 @@ class Product(SoftDeleteModel):
     uom = models.CharField(max_length=50, blank=True, null=True, default="Pcs")
     
     color = models.CharField(max_length=50, blank=True, null=True)
-    serial_managed = models.BooleanField(default=False)
+    serial_managed = models.BooleanField(default=True)
     batch_managed = models.BooleanField(default=False)
-    gst_rate = models.DecimalField(max_digits=4, decimal_places=2, default=0)
     description = models.TextField(blank=True, null=True)
+    image_url = models.CharField(max_length=500, blank=True, null=True)
+    manual_url = models.CharField(max_length=500, blank=True, null=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"{self.brand} {self.series} {self.model_number}"
+        title = self.name or f"{self.brand or ''} {self.model_number or ''}".strip()
+        return f"{self.product_code} - {title or 'Unnamed Product'}"
+
+
+class PurifierSpecification(models.Model):
+    """Detailed technical specifications for water purifiers."""
+    product = models.OneToOneField(Product, on_delete=models.CASCADE, related_name="specifications")
+    purification_technology = models.CharField(max_length=150, help_text="e.g. RO + UV + UF + TDS Controller")
+    storage_capacity_litres = models.DecimalField(max_digits=6, decimal_places=2, default=8.0, help_text="Storage capacity in litres")
+    purification_rate_lph = models.DecimalField(max_digits=6, decimal_places=2, default=15.0, help_text="Flow rate in Litres Per Hour (LPH)")
+    membrane_type = models.CharField(max_length=100, blank=True, null=True, help_text="e.g. 75 GPD Thin Film Composite")
+    filter_stages = models.PositiveIntegerField(default=5, help_text="Number of purification stages")
+    input_water_type = models.CharField(max_length=150, blank=True, null=True, help_text="Suitable for Borewell / Tanker / Corporation")
+    max_input_tds_ppm = models.PositiveIntegerField(default=2000, help_text="Maximum permissible input TDS")
+    power_consumption_watts = models.CharField(max_length=50, blank=True, null=True, default="60W")
+    dimensions_mm = models.CharField(max_length=100, blank=True, null=True, help_text="LxWxH in mm")
+    weight_kg = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    pump_spec = models.CharField(max_length=100, blank=True, null=True, help_text="e.g. 100 GPD 24V Booster Pump")
+    installation_type = models.CharField(max_length=50, default="Wall Mount / Counter Top")
+
+    def __str__(self):
+        return f"Specs for {self.product.product_code} ({self.purification_technology})"
+
+
+class ProductComponent(models.Model):
+    """Associates consumable filters and spare parts with a purifier model (BOM)."""
+    purifier = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="components")
+    component = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="used_in_purifiers")
+    quantity = models.PositiveIntegerField(default=1)
+    replacement_interval_months = models.PositiveIntegerField(default=6, help_text="Recommended replacement cycle in months")
+    is_mandatory = models.BooleanField(default=True)
+    notes = models.TextField(blank=True, null=True)
+
+    class Meta:
+        unique_together = ("purifier", "component")
+
+    def __str__(self):
+        return f"{self.purifier.product_code} -> {self.component.product_code} (Qty: {self.quantity}, every {self.replacement_interval_months} mo)"
+
+
+class WaterQualityTest(SoftDeleteModel):
+    """Water Quality Testing records with rule-based purifier recommendation."""
+    WATER_SOURCE_CHOICES = [
+        ("corporation", "Corporation / Municipal Water"),
+        ("borewell", "Borewell Water"),
+        ("tanker", "Tanker Water"),
+        ("open_well", "Open Well"),
+        ("other", "Other Source"),
+    ]
+    TECH_RECOMMENDATION_CHOICES = [
+        ("UV", "UV Purifier"),
+        ("UF", "UF Gravity/Pressure Purifier"),
+        ("RO", "Standard RO Purifier"),
+        ("RO_UV", "RO + UV Purifier"),
+        ("RO_UV_UF", "RO + UV + UF with TDS Controller"),
+        ("WATER_SOFTENER", "Water Softener System"),
+        ("RO_SOFTENER", "Heavy Duty RO + Softener Pre-treatment"),
+        ("COMMERCIAL_RO", "Commercial RO Plant"),
+        ("INDUSTRIAL_RO", "Industrial RO System"),
+    ]
+
+    test_code = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name="water_tests")
+    customer_site = models.ForeignKey(CustomerSite, on_delete=models.SET_NULL, null=True, blank=True, related_name="water_tests")
+    water_source = models.CharField(max_length=50, choices=WATER_SOURCE_CHOICES, default="corporation")
+    
+    # Readings
+    input_tds = models.DecimalField(max_digits=8, decimal_places=2, help_text="Input TDS in ppm")
+    output_tds = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, help_text="Output TDS in ppm (if tested on installed purifier)")
+    ph_value = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True, help_text="pH reading (0-14)")
+    hardness = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, help_text="Water Hardness in ppm/mg/L")
+    turbidity = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, help_text="Turbidity in NTU")
+    conductivity = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, help_text="Electrical conductivity in µS/cm")
+    
+    test_date = models.DateField(default=timezone.now)
+    tested_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="water_tests_conducted")
+    technician_name = models.CharField(max_length=150, blank=True, null=True)
+    
+    # Recommendation
+    recommended_technology = models.CharField(max_length=50, choices=TECH_RECOMMENDATION_CHOICES, blank=True, null=True)
+    recommended_product = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True, related_name="water_test_recommendations")
+    customer_summary = models.TextField(blank=True, null=True, help_text="Customer-friendly explanation of water quality")
+    test_notes = models.TextField(blank=True, null=True)
+    image_url = models.CharField(max_length=500, blank=True, null=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-test_date", "-id"]
+
+    def save(self, *args, **kwargs):
+        if not self.test_code:
+            last = WaterQualityTest.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.test_code = f"WQT-{1000 + next_id}"
+
+        # Rule-based recommendation engine based on verified technical rules
+        if not self.recommended_technology and self.input_tds is not None:
+            tds = float(self.input_tds)
+            hard = float(self.hardness) if self.hardness else 0.0
+
+            if tds < 200 and hard < 150:
+                self.recommended_technology = "UV"
+                self.customer_summary = f"Water TDS is low ({tds:.0f} ppm). Pure and healthy mineral content. UV purification is recommended to eliminate microbial contaminants without demineralization."
+            elif tds <= 500:
+                self.recommended_technology = "RO_UV"
+                self.customer_summary = f"Water TDS is moderate ({tds:.0f} ppm). An RO + UV water purifier is recommended to optimize TDS and eliminate chemical and biological impurities."
+            elif tds <= 2000:
+                self.recommended_technology = "RO_UV_UF"
+                self.customer_summary = f"Water TDS is high ({tds:.0f} ppm). A multi-stage RO + UV + UF system with TDS controller and mineral cartridge is required."
+            else:
+                self.recommended_technology = "RO_SOFTENER"
+                self.customer_summary = f"Water TDS is very high ({tds:.0f} ppm) with elevated hardness ({hard:.0f} ppm). A heavy-duty commercial/residential RO system with water softener pre-treatment is recommended."
+
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.test_code} - {self.customer.name} (TDS: {self.input_tds} ppm)"
 
 
 # ============================================================
@@ -607,6 +907,8 @@ class ServiceCallOld(SoftDeleteModel):
 
 
 class Technician(SoftDeleteModel):
+    user = models.OneToOneField(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='technician_profile')
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True, related_name='technicians')
     code = models.CharField(max_length=50, unique=True)
     name = models.CharField(max_length=255)
     phone = models.CharField(max_length=15, blank=True, null=True)

@@ -8,6 +8,8 @@ from django.contrib.auth import authenticate, get_user_model
 from django.utils import timezone
 from django.db.models import Sum
 from .models import (
+    Branch, AuditLog,
+    CustomerSite, WaterQualityTest, PurifierSpecification, ProductComponent,
     Company, Customer, EnquiryItem, Product, Inquiry, InquiryLine, 
     InquiryActivity, Quotation, QuotationLine, SalesOrder, SalesOrderLine, 
     Delivery, DeliveryLine, Invoice, InvoiceLine, DocType, DocFlowLink, 
@@ -47,7 +49,7 @@ class CreateUserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "username", "email", "password", "role"]
+        fields = ["id", "username", "email", "first_name", "last_name", "password", "role", "phone", "branch", "is_technician"]
 
     def create(self, validated_data):
         password = validated_data.pop("password")
@@ -57,20 +59,121 @@ class CreateUserSerializer(serializers.ModelSerializer):
         return user
 
 
+class BranchSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Branch
+        fields = "__all__"
+
+
+class AuditLogSerializer(serializers.ModelSerializer):
+    user_name = serializers.CharField(source="user.username", read_only=True)
+
+    class Meta:
+        model = AuditLog
+        fields = ["id", "user", "user_name", "action", "model_name", "object_id", "ip_address", "details", "timestamp"]
+
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
+    role_display = serializers.CharField(source="get_role_display", read_only=True)
+    technician_id = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id", "username", "email", "first_name", "last_name",
+            "role", "role_display", "phone", "branch", "branch_name",
+            "is_technician", "is_staff", "is_superuser", "is_active",
+            "date_joined", "last_login", "technician_id",
+        ]
+        read_only_fields = ["id", "username", "role", "role_display", "is_staff", "is_superuser", "date_joined", "last_login"]
+
+    def get_technician_id(self, obj):
+        tech = getattr(obj, "technician_profile", None)
+        return tech.id if tech else None
+
+
+class UserManagementSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
+    role_display = serializers.CharField(source="get_role_display", read_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            "id", "username", "email", "first_name", "last_name",
+            "password", "role", "role_display", "phone", "branch", "branch_name",
+            "is_technician", "is_active", "date_joined"
+        ]
+
+    def create(self, validated_data):
+        password = validated_data.pop("password", None)
+        user = User(**validated_data)
+        if password:
+            user.set_password(password)
+        else:
+            user.set_unusable_password()
+        user.save()
+        return user
+
+    def update(self, instance, validated_data):
+        password = validated_data.pop("password", None)
+        for attr, val in validated_data.items():
+            setattr(instance, attr, val)
+        if password:
+            instance.set_password(password)
+        instance.save()
+        return instance
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    old_password = serializers.CharField(required=True)
+    new_password = serializers.CharField(required=True)
+
+    def validate_old_password(self, value):
+        user = self.context["request"].user
+        if not user.check_password(value):
+            raise serializers.ValidationError("Current password is incorrect.")
+        return value
+
+    def validate_new_password(self, value):
+        if len(value) < 6:
+            raise serializers.ValidationError("Password must be at least 6 characters.")
+        return value
+
+
 class CompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
         fields = "__all__"
 
 
+class CustomerSiteSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    water_source_display = serializers.CharField(source="get_water_source_display", read_only=True)
+
+    class Meta:
+        model = CustomerSite
+        fields = [
+            "id", "customer", "customer_name", "site_name", "contact_person",
+            "contact_number", "address", "door_no", "street", "area", "city",
+            "state", "pincode", "water_source", "water_source_display",
+            "latitude", "longitude", "is_primary", "notes", "is_active",
+            "created_at", "updated_at"
+        ]
+        read_only_fields = ["id", "is_active", "created_at", "updated_at"]
+
+
 class CustomerSerializer(serializers.ModelSerializer):
     """
-    Serializer for Customer model.
-    Includes dob field in YYYY-MM-DD format
-    Frontend sends date in YYYY-MM-DD format from type=date
-    API returns date in YYYY-MM-DD format
+    Serializer for Customer model with Water Purifier business fields.
     """
     outstanding = serializers.SerializerMethodField()
+    category_display = serializers.CharField(source="get_category_display", read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    sales_exec_name = serializers.CharField(source="assigned_sales_exec.get_full_name", read_only=True)
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
+    sites_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Customer
@@ -80,37 +183,49 @@ class CustomerSerializer(serializers.ModelSerializer):
             "name",
             "contact_person",
             "phone",
+            "alt_phone",
             "email",
             "gstin",
             "credit",
             "outstanding",
+            "category",
+            "category_display",
+            "source",
+            "assigned_sales_exec",
+            "sales_exec_name",
+            "status",
+            "status_display",
+            "branch",
+            "branch_name",
             "dob",
             "door_no",
             "street",
             "area",
             "city",
+            "state",
             "pincode",
             "customer_type",
             "notes",
+            "sites_count",
             "is_active",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["id", "is_active", "created_at", "updated_at"]
 
+    def get_sites_count(self, obj):
+        return obj.sites.filter(is_active=True).count()
+
     def get_outstanding(self, obj):
-        # 1. Get stored outstanding (Imported Opening Balance)
         stored_outstanding = Decimal(0)
         if obj.outstanding:
             try:
-                # Remove currency symbol and commas to convert to decimal
                 cleaned_val = str(obj.outstanding).replace("₹", "").replace(",", "").strip()
                 if cleaned_val:
                     stored_outstanding = Decimal(cleaned_val)
             except Exception:
                 stored_outstanding = Decimal(0)
 
-        # 2. Calculate total invoiced amount
         total_invoiced = Invoice.objects.filter(
             customer=obj,
             is_active=True,
@@ -119,7 +234,6 @@ class CustomerSerializer(serializers.ModelSerializer):
             total=Sum('grand_total')
         )['total'] or Decimal(0)
 
-        # 3. Calculate total paid amount via invoices
         total_paid = Payment.objects.filter(
             invoice__customer=obj,
             is_active=True,
@@ -129,13 +243,57 @@ class CustomerSerializer(serializers.ModelSerializer):
             total=Sum('amount')
         )['total'] or Decimal(0)
 
-        # Total outstanding = Stored (Opening) + Invoiced - Paid
         outstanding = stored_outstanding + total_invoiced - total_paid
         return f"₹{outstanding:,.2f}"
 
 
+class CustomerDetailSerializer(CustomerSerializer):
+    """Detailed Customer representation with nested sites and test history."""
+    sites = CustomerSiteSerializer(many=True, read_only=True)
+    water_tests = serializers.SerializerMethodField()
+
+    class Meta(CustomerSerializer.Meta):
+        fields = CustomerSerializer.Meta.fields + ["sites", "water_tests"]
+
+    def get_water_tests(self, obj):
+        recent_tests = obj.water_tests.filter(is_active=True).order_by("-test_date")[:10]
+        return WaterQualityTestSerializer(recent_tests, many=True).data
+
+
+class PurifierSpecificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PurifierSpecification
+        fields = [
+            "id", "product", "purification_technology", "storage_capacity_litres",
+            "purification_rate_lph", "membrane_type", "filter_stages",
+            "input_water_type", "max_input_tds_ppm", "power_consumption_watts",
+            "dimensions_mm", "weight_kg", "pump_spec", "installation_type"
+        ]
+        read_only_fields = ["id"]
+
+
+class ProductComponentSerializer(serializers.ModelSerializer):
+    component_name = serializers.CharField(source="component.name", read_only=True)
+    component_code = serializers.CharField(source="component.product_code", read_only=True)
+    component_category = serializers.CharField(source="component.category", read_only=True)
+    component_price = serializers.DecimalField(source="component.price", max_digits=12, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = ProductComponent
+        fields = [
+            "id", "purifier", "component", "component_name", "component_code",
+            "component_category", "component_price", "quantity",
+            "replacement_interval_months", "is_mandatory", "notes"
+        ]
+        read_only_fields = ["id"]
+
+
 class ProductSerializer(serializers.ModelSerializer):
     product_name = serializers.SerializerMethodField()
+    category_display = serializers.CharField(source="get_category_display", read_only=True)
+    product_type_display = serializers.CharField(source="get_product_type_display", read_only=True)
+    specifications = PurifierSpecificationSerializer(read_only=True)
+    components = ProductComponentSerializer(many=True, read_only=True)
 
     class Meta:
         model = Product
@@ -143,8 +301,32 @@ class ProductSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "deleted_at", "is_active", "product_name"]
 
     def get_product_name(self, obj):
+        if obj.name:
+            return obj.name
         parts = [obj.brand, obj.series, obj.model_number]
-        return " ".join(filter(None, parts))
+        title = " ".join(filter(None, parts))
+        return title or obj.product_code
+
+
+class WaterQualityTestSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    site_name = serializers.CharField(source="customer_site.site_name", read_only=True)
+    tested_by_name = serializers.CharField(source="tested_by.get_full_name", read_only=True)
+    water_source_display = serializers.CharField(source="get_water_source_display", read_only=True)
+    recommended_technology_display = serializers.CharField(source="get_recommended_technology_display", read_only=True)
+    recommended_product_name = serializers.CharField(source="recommended_product.name", read_only=True)
+
+    class Meta:
+        model = WaterQualityTest
+        fields = [
+            "id", "test_code", "customer", "customer_name", "customer_site", "site_name",
+            "water_source", "water_source_display", "input_tds", "output_tds", "ph_value",
+            "hardness", "turbidity", "conductivity", "test_date", "tested_by", "tested_by_name",
+            "technician_name", "recommended_technology", "recommended_technology_display",
+            "recommended_product", "recommended_product_name", "customer_summary",
+            "test_notes", "image_url", "is_active", "created_at", "updated_at"
+        ]
+        read_only_fields = ["id", "test_code", "is_active", "created_at", "updated_at"]
 
 
 class SafeDateField(serializers.DateField):
