@@ -190,7 +190,7 @@ class Customer(SoftDeleteModel):
         ],
     )
     notes = models.TextField(blank=True, null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -226,7 +226,7 @@ class CustomerSite(SoftDeleteModel):
     longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     is_primary = models.BooleanField(default=False)
     notes = models.TextField(blank=True, null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -445,6 +445,13 @@ class DocumentHeaderBase(SoftDeleteModel):
 
 class Quotation(DocumentHeaderBase):
     quotation_num = models.CharField(max_length=50, blank=True, null=True, unique=True)
+    customer_site = models.ForeignKey(CustomerSite, on_delete=models.SET_NULL, null=True, blank=True, related_name="quotations")
+    water_test = models.ForeignKey(WaterQualityTest, on_delete=models.SET_NULL, null=True, blank=True, related_name="quotations")
+    installation_charges = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    transportation_charges = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    additional_charges = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    revision_number = models.PositiveIntegerField(default=1)
+    parent_quotation = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="revisions")
     overall_discount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     subtotal = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     total_tax = models.DecimalField(max_digits=15, decimal_places=2, default=0)
@@ -463,7 +470,7 @@ class Quotation(DocumentHeaderBase):
         super().save(*args, **kwargs)
 
     def recalculate_totals(self):
-        """Automatically update totals based on quotation lines."""
+        """Automatically update totals based on quotation lines and extra charges."""
         subtotal = Decimal(0)
         total_tax = Decimal(0)
         for line in self.items.all():
@@ -480,15 +487,35 @@ class Quotation(DocumentHeaderBase):
             subtotal += taxable
             total_tax += tax_amt
 
-        self.subtotal = subtotal
+        extra = Decimal(self.installation_charges or 0) + Decimal(self.transportation_charges or 0) + Decimal(self.additional_charges or 0)
+        self.subtotal = subtotal + extra
         self.total_tax = total_tax
-        self.overall_total = subtotal + total_tax
-        self.grand_total = self.overall_total - self.overall_discount
+        self.overall_total = self.subtotal + total_tax
+        self.grand_total = max(Decimal(0), self.overall_total - Decimal(self.overall_discount or 0))
         self.save()
 
 
 class SalesOrder(DocumentHeaderBase):
+    PAYMENT_STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("PARTIAL", "Partial"),
+        ("PAID", "Paid"),
+    ]
+    DELIVERY_STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("SCHEDULED", "Scheduled"),
+        ("DELIVERED", "Delivered"),
+    ]
+
     sales_order_num = models.CharField(max_length=50, blank=True, null=True, unique=True)
+    quotation = models.ForeignKey(Quotation, on_delete=models.SET_NULL, null=True, blank=True, related_name="sales_orders")
+    customer_site = models.ForeignKey(CustomerSite, on_delete=models.SET_NULL, null=True, blank=True, related_name="sales_orders")
+    installation_charges = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    transportation_charges = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    advance_payment_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default="PENDING")
+    installation_required = models.BooleanField(default=True)
+    delivery_status = models.CharField(max_length=20, choices=DELIVERY_STATUS_CHOICES, default="PENDING")
     overall_discount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     subtotal = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     total_tax = models.DecimalField(max_digits=15, decimal_places=2, default=0)
@@ -601,7 +628,27 @@ class Delivery(DocumentHeaderBase):
 
 
 class Invoice(DocumentHeaderBase):
+    INVOICE_TYPE_CHOICES = [
+        ("PRODUCT_SALES", "Product Sales"),
+        ("INSTALLATION", "Installation"),
+        ("SERVICE", "Service / Repair"),
+        ("AMC", "AMC Contract"),
+        ("SPARE_PARTS", "Spare Parts"),
+    ]
+    PAYMENT_STATUS_CHOICES = [
+        ("UNPAID", "Unpaid"),
+        ("PARTIAL", "Partially Paid"),
+        ("PAID", "Paid"),
+        ("REFUNDED", "Refunded"),
+    ]
+
     invoice_num = models.CharField(max_length=50, blank=True, null=True, unique=True)
+    invoice_type = models.CharField(max_length=30, choices=INVOICE_TYPE_CHOICES, default="PRODUCT_SALES")
+    customer_site = models.ForeignKey(CustomerSite, on_delete=models.SET_NULL, null=True, blank=True, related_name="invoices")
+    service_call = models.ForeignKey("ServiceCall", on_delete=models.SET_NULL, null=True, blank=True, related_name="invoices")
+    amc_contract = models.ForeignKey("AMCContract", on_delete=models.SET_NULL, null=True, blank=True, related_name="invoices")
+    paid_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default="UNPAID")
     overall_discount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     subtotal = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     total_tax = models.DecimalField(max_digits=15, decimal_places=2, default=0)
@@ -868,9 +915,27 @@ class DocFlowLink(models.Model):
 
 
 class Payment(SoftDeleteModel):
-    invoice = models.ForeignKey(Invoice, on_delete=models.SET_NULL, null=True, related_name="payments")
+    PAYMENT_TYPE_CHOICES = [
+        ("ADVANCE", "Advance Payment"),
+        ("INVOICE_PAYMENT", "Invoice Payment"),
+        ("REFUND", "Refund"),
+    ]
+    STATUS_CHOICES = [
+        ("SUCCESS", "Success"),
+        ("PENDING", "Pending"),
+        ("FAILED", "Failed"),
+        ("REFUNDED", "Refunded"),
+    ]
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.SET_NULL, null=True, blank=True, related_name="payments")
+    customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name="payments")
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.SET_NULL, null=True, blank=True, related_name="payments")
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     method = models.CharField(max_length=50, blank=True, null=True)
+    payment_type = models.CharField(max_length=20, choices=PAYMENT_TYPE_CHOICES, default="INVOICE_PAYMENT")
+    reference_number = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="SUCCESS")
+    notes = models.TextField(blank=True, null=True)
     paid_at = models.DateTimeField(default=timezone.now)
 
 
@@ -939,10 +1004,35 @@ class TechnicianSchedule(models.Model):
 
 
 class Equipment(SoftDeleteModel):
+    STATUS_CHOICES = [
+        ("pending_installation", "Pending Installation"),
+        ("active", "Active"),
+        ("under_repair", "Under Repair"),
+        ("inactive", "Inactive"),
+        ("replaced", "Replaced"),
+        ("decommissioned", "Decommissioned"),
+    ]
+
     serial = models.CharField(max_length=255, unique=True)
     model = models.CharField(max_length=255)
+    product = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True, related_name="installed_equipment")
     customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name="equipment")
+    customer_site = models.ForeignKey(CustomerSite, on_delete=models.SET_NULL, null=True, blank=True, related_name="equipment")
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.SET_NULL, null=True, blank=True, related_name="equipment")
+    installation = models.ForeignKey("Installation", on_delete=models.SET_NULL, null=True, blank=True, related_name="installed_units")
     purchase_date = models.DateField(null=True, blank=True)
+    installation_date = models.DateField(null=True, blank=True)
+    warranty_start_date = models.DateField(null=True, blank=True)
+    warranty_end_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default="active")
+    last_service_date = models.DateField(null=True, blank=True)
+    next_service_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.serial} - {self.model}"
 
 
 class AMCContract(SoftDeleteModel):
@@ -983,6 +1073,15 @@ class AMCContract(SoftDeleteModel):
     terms_conditions = models.TextField(blank=True, null=True)
 
     # Renewal Section
+    plan = models.ForeignKey("AMCPlan", on_delete=models.SET_NULL, null=True, blank=True, related_name="contracts")
+    used_visits = models.PositiveIntegerField(default=0)
+    auto_renew = models.BooleanField(default=False)
+    contract_status = models.CharField(
+        max_length=20,
+        choices=[("ACTIVE", "Active"), ("EXPIRED", "Expired"), ("CANCELLED", "Cancelled"), ("RENEWED", "Renewed")],
+        default="ACTIVE"
+    )
+    renewed_from = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="renewals")
     renewal_date = models.DateField(blank=True, null=True)
     revised_value = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default='Pending')
@@ -1032,24 +1131,68 @@ class Company(models.Model):
 
 
 class Lead(SoftDeleteModel):
+    STAGE_CHOICES = [
+        ("NEW_LEAD", "New Lead"),
+        ("CONTACTED", "Contacted"),
+        ("WATER_TEST_PENDING", "Water Test Pending"),
+        ("WATER_TEST_COMPLETED", "Water Test Completed"),
+        ("PRODUCT_RECOMMENDED", "Product Recommended"),
+        ("QUOTATION_SENT", "Quotation Sent"),
+        ("NEGOTIATION", "Negotiation"),
+        ("WON", "Won"),
+        ("LOST", "Lost"),
+    ]
+
     customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, related_name="leads")
+    customer_site = models.ForeignKey(CustomerSite, on_delete=models.SET_NULL, null=True, blank=True, related_name="leads")
+    assigned_to = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_leads")
+    water_test = models.ForeignKey(WaterQualityTest, on_delete=models.SET_NULL, null=True, blank=True, related_name="leads")
     source = models.CharField(max_length=255, blank=True, null=True)
     status = models.CharField(max_length=100, default="new")
-    created_at = models.DateTimeField(auto_now_add=True)
+    stage = models.CharField(max_length=50, choices=STAGE_CHOICES, default="NEW_LEAD")
+    follow_up_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"Lead: {self.customer.name if self.customer else 'Unknown'} ({self.status})"
+        return f"Lead: {self.customer.name if self.customer else 'Unknown'} ({self.stage})"
     
 
 class ServiceCall(SoftDeleteModel):
-    """Main Service Call Header - Optimized with SHORT CODES"""
+    """Main Service Call Header - Extended for Water Purifier Field Service ERP"""
 
-    # Status & Priority with SHORT codes
+    # Status & Priority with SHORT codes (legacy compatible)
     STATUS_CHOICES = [
         ('O', 'Open'),
         ('IP', 'In Progress'),
         ('R', 'Resolved'),
         ('CL', 'Closed'),
+    ]
+
+    WORKFLOW_STATUS_CHOICES = [
+        ('NEW', 'New'),
+        ('ASSIGNED', 'Assigned'),
+        ('SCHEDULED', 'Scheduled'),
+        ('EN_ROUTE', 'En Route'),
+        ('IN_PROGRESS', 'In Progress'),
+        ('WAITING_FOR_PARTS', 'Waiting For Parts'),
+        ('RESOLVED', 'Resolved'),
+        ('CLOSED', 'Closed'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+
+    SERVICE_CATEGORY_CHOICES = [
+        ('installation', 'Installation'),
+        ('repair', 'Repair'),
+        ('general_maintenance', 'General Maintenance'),
+        ('filter_replacement', 'Filter Replacement'),
+        ('membrane_replacement', 'Membrane Replacement'),
+        ('water_leakage', 'Water Leakage'),
+        ('low_water_flow', 'Low Water Flow'),
+        ('bad_water_taste', 'Bad Water Taste'),
+        ('electrical_issue', 'Electrical Issue'),
+        ('inspection', 'Inspection'),
     ]
 
     PRIORITY_CHOICES = [
@@ -1067,19 +1210,42 @@ class ServiceCall(SoftDeleteModel):
         null=True
     )
 
-    # Customer Reference
+    # Customer & Site Reference
     customer = models.ForeignKey(
         Customer,
         on_delete=models.SET_NULL,
         null=True,
         related_name="service_calls_new"
     )
+    customer_site = models.ForeignKey(
+        CustomerSite,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_calls"
+    )
 
-    # Equipment Info
-    equipment = models.CharField(max_length=100)
+    # Equipment Info (both legacy string and proper FK)
+    equipment = models.CharField(max_length=100, blank=True, default="")
+    equipment_item = models.ForeignKey(
+        Equipment,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_calls"
+    )
+    assigned_technician = models.ForeignKey(
+        Technician,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_service_calls"
+    )
 
-    # Call Details (Optimized field lengths)
+    # Call Details
+    service_category = models.CharField(max_length=50, choices=SERVICE_CATEGORY_CHOICES, default="repair")
     call_date = models.DateField(default=timezone.now)
+    scheduled_date = models.DateField(null=True, blank=True)
     priority = models.CharField(
         max_length=1,
         default='M',
@@ -1090,10 +1256,25 @@ class ServiceCall(SoftDeleteModel):
         default='O',
         choices=STATUS_CHOICES
     )
+    workflow_status = models.CharField(
+        max_length=30,
+        default='NEW',
+        choices=WORKFLOW_STATUS_CHOICES
+    )
 
-    # Optional Fields (Shorter lengths)
+    # Optional Fields
     contract = models.CharField(max_length=50, blank=True, null=True)
+    amc_contract = models.ForeignKey(
+        AMCContract,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_calls"
+    )
     problem_description = models.TextField()
+    resolution_summary = models.TextField(blank=True, null=True)
+    charges = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_locked = models.BooleanField(default=False, help_text="Locked against technician edits after closure")
     notes = models.TextField(blank=True, null=True)
 
     # Timestamps
@@ -1364,3 +1545,669 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.title} - {self.recipient}"
+
+
+# ============================================================
+# 📦 PHASE 4: INVENTORY & PURCHASE MANAGEMENT
+# ============================================================
+
+
+class Supplier(SoftDeleteModel):
+    code = models.CharField(max_length=30, unique=True, blank=True, null=True)
+    name = models.CharField(max_length=255)
+    contact_person = models.CharField(max_length=150, blank=True, null=True)
+    phone = models.CharField(max_length=30, blank=True, null=True)
+    email = models.EmailField(blank=True, null=True)
+    gstin = models.CharField(max_length=20, blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=20, blank=True, null=True)
+    payment_terms = models.CharField(max_length=100, blank=True, null=True, default="Net 30")
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            last = Supplier.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.code = f"SUP-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class Warehouse(SoftDeleteModel):
+    name = models.CharField(max_length=150)
+    code = models.CharField(max_length=30, unique=True)
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True, related_name="warehouses")
+    address = models.TextField(blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    is_main = models.BooleanField(default=False)
+    manager = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="managed_warehouses")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+
+class PurchaseOrder(SoftDeleteModel):
+    STATUS_CHOICES = [
+        ("DRAFT", "Draft"),
+        ("ORDERED", "Ordered"),
+        ("PARTIAL", "Partially Received"),
+        ("RECEIVED", "Received"),
+        ("CANCELLED", "Cancelled"),
+    ]
+
+    po_number = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchase_orders")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="purchase_orders")
+    order_date = models.DateField(default=timezone.now)
+    expected_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="DRAFT")
+    subtotal = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_tax = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    grand_total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if not self.po_number:
+            last = PurchaseOrder.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.po_number = f"PO-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+    def recalculate_totals(self):
+        subtotal = Decimal(0)
+        total_tax = Decimal(0)
+        for line in self.lines.all():
+            base = line.quantity * line.unit_price
+            tax_amt = (base * line.tax_rate) / Decimal(100)
+            subtotal += base
+            total_tax += tax_amt
+        self.subtotal = subtotal
+        self.total_tax = total_tax
+        self.grand_total = subtotal + total_tax
+        self.save()
+
+    def __str__(self):
+        return f"{self.po_number} - {self.supplier.name}"
+
+
+class PurchaseOrderLine(models.Model):
+    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2)
+    received_qty = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18.0)
+    line_total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    def save(self, *args, **kwargs):
+        base = Decimal(self.quantity) * Decimal(self.unit_price)
+        tax = (base * Decimal(self.tax_rate)) / Decimal(100)
+        self.line_total = base + tax
+        super().save(*args, **kwargs)
+
+
+class Stock(models.Model):
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="stocks")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="warehouse_stocks")
+    quantity = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    reserved_quantity = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    min_stock_level = models.DecimalField(max_digits=12, decimal_places=2, default=5)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("warehouse", "product")
+
+    @property
+    def available_quantity(self):
+        return max(Decimal(0), self.quantity - self.reserved_quantity)
+
+    @property
+    def is_low_stock(self):
+        return self.available_quantity <= self.min_stock_level
+
+    def __str__(self):
+        return f"{self.warehouse.code} | {self.product.product_code}: {self.quantity}"
+
+
+class TechnicianStock(models.Model):
+    technician = models.ForeignKey(Technician, on_delete=models.CASCADE, related_name="allocated_stocks")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="technician_stocks")
+    quantity = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("technician", "product")
+
+    def __str__(self):
+        return f"Tech {self.technician.code} | {self.product.product_code}: {self.quantity}"
+
+
+class StockMovement(models.Model):
+    MOVEMENT_TYPE_CHOICES = [
+        ("IN", "Stock In (Purchase/Return)"),
+        ("OUT", "Stock Out (Sale/Dispatch)"),
+        ("TRANSFER", "Warehouse Transfer"),
+        ("RESERVE", "Stock Reserved"),
+        ("RELEASE", "Reservation Released"),
+        ("ADJUSTMENT", "Inventory Adjustment"),
+        ("TECH_ISSUE", "Issued to Technician"),
+        ("TECH_RETURN", "Returned by Technician"),
+        ("SERVICE_CONSUME", "Consumed in Service"),
+        ("DAMAGED", "Marked Damaged"),
+    ]
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="movements")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="movements")
+    technician = models.ForeignKey(Technician, on_delete=models.SET_NULL, null=True, blank=True, related_name="stock_movements")
+    movement_type = models.CharField(max_length=30, choices=MOVEMENT_TYPE_CHOICES)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2)
+    reference_type = models.CharField(max_length=50, blank=True, null=True, help_text="e.g. PurchaseOrder, ServiceCall, SalesOrder")
+    reference_id = models.CharField(max_length=50, blank=True, null=True)
+    notes = models.TextField(blank=True, null=True)
+    performed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.movement_type} | {self.product.product_code} ({self.quantity})"
+
+
+class StockTransfer(SoftDeleteModel):
+    STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("COMPLETED", "Completed"),
+        ("CANCELLED", "Cancelled"),
+    ]
+
+    transfer_number = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    from_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="outgoing_transfers")
+    to_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, null=True, blank=True, related_name="incoming_transfers")
+    to_technician = models.ForeignKey(Technician, on_delete=models.PROTECT, null=True, blank=True, related_name="stock_transfers")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
+    transfer_date = models.DateField(default=timezone.now)
+    notes = models.TextField(blank=True, null=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.transfer_number:
+            last = StockTransfer.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.transfer_number = f"STR-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+
+class StockAdjustment(models.Model):
+    ADJUSTMENT_TYPE_CHOICES = [
+        ("ADD", "Add Stock"),
+        ("SUBTRACT", "Deduct Stock"),
+        ("DAMAGED", "Mark Damaged"),
+    ]
+
+    adjustment_number = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="adjustments")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    adjustment_type = models.CharField(max_length=20, choices=ADJUSTMENT_TYPE_CHOICES)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2)
+    reason = models.TextField()
+    adjusted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.adjustment_number:
+            last = StockAdjustment.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.adjustment_number = f"ADJ-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+
+# ============================================================
+# 🔧 PHASE 5: DELIVERY, INSTALLATION & EQUIPMENT LIFECYCLE
+# ============================================================
+
+
+class Installation(SoftDeleteModel):
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("scheduled", "Scheduled"),
+        ("assigned", "Assigned"),
+        ("in_progress", "In Progress"),
+        ("completed", "Completed"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    installation_num = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name="installations")
+    customer_site = models.ForeignKey(CustomerSite, on_delete=models.SET_NULL, null=True, blank=True, related_name="installations")
+    sales_order = models.ForeignKey(SalesOrder, on_delete=models.SET_NULL, null=True, blank=True, related_name="installations")
+    assigned_technician = models.ForeignKey(Technician, on_delete=models.SET_NULL, null=True, blank=True, related_name="installations")
+    scheduled_date = models.DateField(null=True, blank=True)
+    installation_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending")
+    notes = models.TextField(blank=True, null=True)
+    customer_acknowledgement = models.BooleanField(default=False)
+    acknowledged_by = models.CharField(max_length=150, blank=True, null=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if not self.installation_num:
+            last = Installation.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.installation_num = f"INST-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.installation_num} - {self.customer.name} ({self.status})"
+
+
+class InstallationChecklist(models.Model):
+    installation = models.OneToOneField(Installation, on_delete=models.CASCADE, related_name="checklist")
+    confirm_customer = models.BooleanField(default=False)
+    verify_model = models.BooleanField(default=False)
+    verify_serial = models.BooleanField(default=False)
+    inspect_location = models.BooleanField(default=False)
+    check_water_connection = models.BooleanField(default=False)
+    install_purifier = models.BooleanField(default=False)
+    check_electrical = models.BooleanField(default=False)
+    test_leakage = models.BooleanField(default=False)
+    measure_input_tds = models.BooleanField(default=False)
+    measure_output_tds = models.BooleanField(default=False)
+    test_water_flow = models.BooleanField(default=False)
+    explain_usage = models.BooleanField(default=False)
+    capture_photos = models.BooleanField(default=False)
+    obtain_acknowledgement = models.BooleanField(default=False)
+
+    input_tds = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    output_tds = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    notes = models.TextField(blank=True, null=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+
+class InstallationMedia(models.Model):
+    MEDIA_TYPE_CHOICES = [
+        ("BEFORE", "Before Installation"),
+        ("AFTER", "After Installation"),
+        ("SIGNATURE", "Customer Signature"),
+        ("OTHER", "Other"),
+    ]
+
+    installation = models.ForeignKey(Installation, on_delete=models.CASCADE, related_name="media")
+    media_type = models.CharField(max_length=20, choices=MEDIA_TYPE_CHOICES, default="AFTER")
+    file_url = models.CharField(max_length=500)
+    caption = models.CharField(max_length=255, blank=True, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+
+class EquipmentWarranty(models.Model):
+    WARRANTY_TYPE_CHOICES = [
+        ("STANDARD", "Standard Manufacturer Warranty"),
+        ("EXTENDED", "Extended Warranty"),
+    ]
+    STATUS_CHOICES = [
+        ("ACTIVE", "Active"),
+        ("EXPIRED", "Expired"),
+        ("VOID", "Void"),
+    ]
+
+    equipment = models.ForeignKey(Equipment, on_delete=models.CASCADE, related_name="warranties")
+    warranty_type = models.CharField(max_length=20, choices=WARRANTY_TYPE_CHOICES, default="STANDARD")
+    start_date = models.DateField()
+    end_date = models.DateField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="ACTIVE")
+    terms = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class EquipmentReading(models.Model):
+    SOURCE_TYPE_CHOICES = [
+        ("INSTALLATION", "Installation"),
+        ("SERVICE", "Service Visit"),
+        ("TEST", "Water Quality Test"),
+    ]
+
+    equipment = models.ForeignKey(Equipment, on_delete=models.CASCADE, related_name="readings")
+    reading_date = models.DateTimeField(default=timezone.now)
+    input_tds = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    output_tds = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    ph_value = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    pressure_psi = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    source_type = models.CharField(max_length=20, choices=SOURCE_TYPE_CHOICES, default="SERVICE")
+    notes = models.TextField(blank=True, null=True)
+
+
+# ============================================================
+# 🚚 PHASE 6: FIELD SERVICE VISITS, PARTS & FEEDBACK
+# ============================================================
+
+
+class ServiceVisit(models.Model):
+    STATUS_CHOICES = [
+        ("SCHEDULED", "Scheduled"),
+        ("EN_ROUTE", "En Route"),
+        ("IN_PROGRESS", "In Progress"),
+        ("COMPLETED", "Completed"),
+        ("CANCELLED", "Cancelled"),
+    ]
+
+    service_call = models.ForeignKey(ServiceCall, on_delete=models.CASCADE, related_name="visits")
+    technician = models.ForeignKey(Technician, on_delete=models.SET_NULL, null=True, blank=True, related_name="visits")
+    scheduled_date = models.DateField(default=timezone.now)
+    start_time = models.DateTimeField(null=True, blank=True)
+    end_time = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="SCHEDULED")
+    diagnosis = models.TextField(blank=True, null=True)
+    input_tds = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    output_tds = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    ph_value = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    work_notes = models.TextField(blank=True, null=True)
+    latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    customer_acknowledged = models.BooleanField(default=False)
+    customer_signature_url = models.CharField(max_length=500, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ServicePartUsage(models.Model):
+    service_call = models.ForeignKey(ServiceCall, on_delete=models.CASCADE, related_name="parts_used")
+    service_visit = models.ForeignKey(ServiceVisit, on_delete=models.SET_NULL, null=True, blank=True, related_name="parts_used")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    technician = models.ForeignKey(Technician, on_delete=models.SET_NULL, null=True, blank=True)
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_price = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    is_covered_under_amc_or_warranty = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if self.is_covered_under_amc_or_warranty:
+            self.total_price = Decimal(0)
+        else:
+            self.total_price = Decimal(self.quantity) * Decimal(self.unit_price)
+        super().save(*args, **kwargs)
+
+
+class ServiceMedia(models.Model):
+    MEDIA_TYPE_CHOICES = [
+        ("BEFORE", "Before Service"),
+        ("AFTER", "After Service"),
+        ("FAULT", "Fault / Damaged Part"),
+        ("RECEIPT", "Receipt"),
+    ]
+
+    service_call = models.ForeignKey(ServiceCall, on_delete=models.CASCADE, related_name="media")
+    service_visit = models.ForeignKey(ServiceVisit, on_delete=models.SET_NULL, null=True, blank=True, related_name="media")
+    media_type = models.CharField(max_length=20, choices=MEDIA_TYPE_CHOICES, default="AFTER")
+    file_url = models.CharField(max_length=500)
+    caption = models.CharField(max_length=255, blank=True, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+
+class CustomerFeedback(models.Model):
+    service_call = models.OneToOneField(ServiceCall, on_delete=models.CASCADE, related_name="feedback")
+    rating = models.PositiveSmallIntegerField(default=5)
+    comments = models.TextField(blank=True, null=True)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+
+
+# ============================================================
+# 🔄 PHASE 7: FILTER REPLACEMENT, PREVENTIVE MAINTENANCE & AMC
+# ============================================================
+
+
+class FilterType(models.Model):
+    name = models.CharField(max_length=150)
+    code = models.CharField(max_length=50, unique=True)
+    product = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True)
+    default_interval_months = models.PositiveIntegerField(default=6)
+    description = models.TextField(blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class EquipmentFilter(models.Model):
+    STATUS_CHOICES = [
+        ("ACTIVE", "Active"),
+        ("DUE_SOON", "Due Soon"),
+        ("OVERDUE", "Overdue"),
+        ("REPLACED", "Replaced"),
+    ]
+
+    equipment = models.ForeignKey(Equipment, on_delete=models.CASCADE, related_name="filters")
+    filter_type = models.ForeignKey(FilterType, on_delete=models.SET_NULL, null=True, blank=True)
+    product = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True)
+    installed_date = models.DateField(default=timezone.now)
+    interval_months = models.PositiveIntegerField(default=6)
+    next_due_date = models.DateField()
+    last_replaced_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="ACTIVE")
+
+
+class FilterReplacement(models.Model):
+    equipment = models.ForeignKey(Equipment, on_delete=models.CASCADE, related_name="filter_replacements")
+    equipment_filter = models.ForeignKey(EquipmentFilter, on_delete=models.SET_NULL, null=True, blank=True, related_name="replacements")
+    service_call = models.ForeignKey(ServiceCall, on_delete=models.SET_NULL, null=True, blank=True)
+    technician = models.ForeignKey(Technician, on_delete=models.SET_NULL, null=True, blank=True)
+    replacement_date = models.DateField(default=timezone.now)
+    part_used = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True)
+    quantity = models.DecimalField(max_digits=8, decimal_places=2, default=1)
+    charges = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class MaintenancePlan(models.Model):
+    name = models.CharField(max_length=150)
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="maintenance_plans")
+    interval_months = models.PositiveIntegerField(default=3)
+    checklist_template = models.TextField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+
+
+class ServiceReminder(models.Model):
+    REMINDER_TYPE_CHOICES = [
+        ("FILTER_DUE", "Filter Replacement Due"),
+        ("AMC_EXPIRY", "AMC Expiry Approaching"),
+        ("WARRANTY_EXPIRY", "Warranty Expiry Approaching"),
+        ("ROUTINE_SERVICE", "Routine Preventive Maintenance"),
+    ]
+    STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("SENT", "Sent"),
+        ("COMPLETED", "Completed"),
+        ("DISMISSED", "Dismissed"),
+    ]
+
+    equipment = models.ForeignKey(Equipment, on_delete=models.CASCADE, null=True, blank=True, related_name="reminders")
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name="reminders")
+    reminder_type = models.CharField(max_length=30, choices=REMINDER_TYPE_CHOICES)
+    due_date = models.DateField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
+    notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class AMCPlan(SoftDeleteModel):
+    PLAN_TYPE_CHOICES = [
+        ("BASIC", "Basic"),
+        ("STANDARD", "Standard"),
+        ("PREMIUM", "Premium"),
+        ("COMPREHENSIVE", "Comprehensive"),
+        ("CUSTOM", "Custom"),
+    ]
+
+    name = models.CharField(max_length=150)
+    code = models.CharField(max_length=30, unique=True)
+    plan_type = models.CharField(max_length=20, choices=PLAN_TYPE_CHOICES, default="STANDARD")
+    duration_months = models.PositiveIntegerField(default=12)
+    price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18.0)
+    free_visits = models.PositiveIntegerField(default=3)
+    labour_covered = models.BooleanField(default=True)
+    filters_covered = models.BooleanField(default=False)
+    membrane_covered = models.BooleanField(default=False)
+    spares_covered = models.BooleanField(default=False)
+    visit_charges_waived = models.BooleanField(default=True)
+    description = models.TextField(blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.code} - {self.name} ({self.plan_type})"
+
+
+class AMCPlanBenefit(models.Model):
+    plan = models.ForeignKey(AMCPlan, on_delete=models.CASCADE, related_name="benefits")
+    benefit_name = models.CharField(max_length=150)
+    description = models.TextField(blank=True, null=True)
+    quantity_limit = models.PositiveIntegerField(default=1)
+
+
+class AMCVisit(models.Model):
+    STATUS_CHOICES = [
+        ("SCHEDULED", "Scheduled"),
+        ("COMPLETED", "Completed"),
+        ("MISSED", "Missed"),
+        ("CANCELLED", "Cancelled"),
+    ]
+
+    amc_contract = models.ForeignKey(AMCContract, on_delete=models.CASCADE, related_name="visits")
+    equipment = models.ForeignKey(Equipment, on_delete=models.SET_NULL, null=True, blank=True)
+    service_call = models.ForeignKey(ServiceCall, on_delete=models.SET_NULL, null=True, blank=True)
+    scheduled_date = models.DateField()
+    completed_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="SCHEDULED")
+    notes = models.TextField(blank=True, null=True)
+
+
+class WarrantyClaim(SoftDeleteModel):
+    STATUS_CHOICES = [
+        ("PENDING", "Pending Review"),
+        ("APPROVED", "Approved"),
+        ("REJECTED", "Rejected"),
+        ("REPLACED", "Replaced"),
+    ]
+
+    claim_number = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    equipment = models.ForeignKey(Equipment, on_delete=models.CASCADE, related_name="warranty_claims")
+    warranty = models.ForeignKey(EquipmentWarranty, on_delete=models.SET_NULL, null=True, blank=True)
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name="warranty_claims")
+    claim_date = models.DateField(default=timezone.now)
+    issue_description = models.TextField()
+    faulty_part = models.ForeignKey(Product, on_delete=models.SET_NULL, null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
+    approved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    resolution_notes = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.claim_number:
+            last = WarrantyClaim.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.claim_number = f"WCL-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+
+# ============================================================
+# 💵 PHASE 8: FINANCE, EXPENSES, CREDIT NOTES & NOTIFICATIONS
+# ============================================================
+
+
+class CreditNote(SoftDeleteModel):
+    credit_note_num = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    invoice = models.ForeignKey(Invoice, on_delete=models.SET_NULL, null=True, blank=True, related_name="credit_notes")
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name="credit_notes")
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    reason = models.TextField()
+    issue_date = models.DateField(default=timezone.now)
+    status = models.CharField(max_length=20, default="ISSUED", choices=[("ISSUED", "Issued"), ("APPLIED", "Applied"), ("CANCELLED", "Cancelled")])
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.credit_note_num:
+            last = CreditNote.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.credit_note_num = f"CN-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+
+class Expense(SoftDeleteModel):
+    CATEGORY_CHOICES = [
+        ("TRAVEL", "Travel & Fuel"),
+        ("PARTS", "Spare Parts Purchase"),
+        ("OFFICE", "Office & Utilities"),
+        ("SALARY", "Staff Salary"),
+        ("MARKETING", "Marketing"),
+        ("OTHER", "Other"),
+    ]
+
+    expense_num = models.CharField(max_length=50, unique=True, blank=True, null=True)
+    category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default="OTHER")
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    expense_date = models.DateField(default=timezone.now)
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True)
+    service_call = models.ForeignKey(ServiceCall, on_delete=models.SET_NULL, null=True, blank=True)
+    description = models.TextField(blank=True, null=True)
+    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.expense_num:
+            last = Expense.objects.order_by("-id").first()
+            next_id = (last.id + 1) if last else 1
+            self.expense_num = f"EXP-{1000 + next_id}"
+        super().save(*args, **kwargs)
+
+
+class NotificationTemplate(models.Model):
+    CHANNEL_CHOICES = [
+        ("IN_APP", "In-App"),
+        ("EMAIL", "Email"),
+        ("WHATSAPP", "WhatsApp"),
+        ("SMS", "SMS"),
+    ]
+
+    event_type = models.CharField(max_length=50)
+    channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default="IN_APP")
+    subject = models.CharField(max_length=255, blank=True, null=True)
+    body_template = models.TextField()
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        unique_together = ("event_type", "channel")
+
+
+class NotificationLog(models.Model):
+    STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("SENT", "Sent"),
+        ("FAILED", "Failed"),
+    ]
+
+    recipient = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    recipient_contact = models.CharField(max_length=150, blank=True, null=True)
+    channel = models.CharField(max_length=20, default="IN_APP")
+    event_type = models.CharField(max_length=50)
+    message = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
+    error_message = models.TextField(blank=True, null=True)
+    retry_count = models.PositiveIntegerField(default=0)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)

@@ -3,6 +3,8 @@ venv/
 .venv/
 env/
 ENV/
+node_modules/
+frontend/node_modules/
 
 # Secrets and Environment Variables
 .env

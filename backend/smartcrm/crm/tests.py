@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
@@ -384,3 +385,300 @@ class Phase2CustomerAndProductTests(TestCase):
         self.assertEqual(len(hist_res.data["sites"]), 1)
         self.assertEqual(len(hist_res.data["water_tests"]), 1)
 
+
+
+class Phase3To8ERPTests(TestCase):
+    """
+    Comprehensive End-to-End Test Suite for Phases 3 through 8:
+    - Sales Pipeline & Idempotent Quotation-to-Order Conversion
+    - Inventory, Purchase Receiving, Stock Transfers & Technician Stock
+    - Installation Completion, Unique Serial Numbers & Warranty Activation
+    - Field Service Visits, Technician Restrictions & Part Consumption
+    - Filter Replacement, AMC Renewal & Warranty Claims
+    - Partial Payments, Duplicate Prevention, Dashboard & Scheduled Reminders
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.branch = Branch.objects.create(name="Main Branch", code="MAIN-01", city="Pune")
+
+        self.admin = User.objects.create_user(
+            username="erp_admin", email="admin@water.com", password="pass123",
+            role=User.ROLE_ADMIN, is_staff=True, branch=self.branch
+        )
+        self.tech_user1 = User.objects.create_user(
+            username="tech_1", email="t1@water.com", password="pass123",
+            role=User.ROLE_TECHNICIAN, is_technician=True, branch=self.branch
+        )
+        self.tech1 = Technician.objects.create(
+            user=self.tech_user1, branch=self.branch, code="T-101", name="Ramesh Kumar"
+        )
+        self.tech_user2 = User.objects.create_user(
+            username="tech_2", email="t2@water.com", password="pass123",
+            role=User.ROLE_TECHNICIAN, is_technician=True, branch=self.branch
+        )
+        self.tech2 = Technician.objects.create(
+            user=self.tech_user2, branch=self.branch, code="T-102", name="Suresh Patel"
+        )
+
+        self.customer = Customer.objects.create(
+            name="AquaTech Solutions", phone="9876500001", category="commercial", branch=self.branch
+        )
+        self.site = CustomerSite.objects.create(
+            customer=self.customer, site_name="Main Office", city="Pune", water_source="borewell"
+        )
+
+        self.purifier = Product.objects.create(
+            product_code="RO-25L", name="PureFlow 25 LPH Commercial RO",
+            category="COMMERCIAL_RO", product_type="PURIFIER",
+            cost_price=Decimal("15000.00"), price=Decimal("25000.00"),
+            gst_rate=Decimal("18.00"), warranty_months=12
+        )
+        self.filter_part = Product.objects.create(
+            product_code="FIL-SED-10", name="Sediment Filter 10 inch",
+            category="SEDIMENT_FILTER", product_type="CONSUMABLE",
+            cost_price=Decimal("200.00"), price=Decimal("450.00"),
+            gst_rate=Decimal("18.00")
+        )
+        ProductComponent.objects.create(
+            purifier=self.purifier, component=self.filter_part,
+            quantity=1, replacement_interval_months=6
+        )
+
+    def test_phase3_quotation_to_order_idempotency(self):
+        """Verify quotation calculation with extra charges and idempotent Sales Order conversion."""
+        from .models import Quotation, QuotationLine, SalesOrder
+        self.client.force_authenticate(user=self.admin)
+
+        quot = Quotation.objects.create(
+            customer=self.customer, customer_site=self.site,
+            installation_charges=Decimal("1500.00"),
+            transportation_charges=Decimal("500.00")
+        )
+        QuotationLine.objects.create(
+            doc_entry=quot, line_num=1, item=self.purifier,
+            quantity=Decimal("1"), price=Decimal("25000.00"), tax_percent=Decimal("18.00")
+        )
+        quot.recalculate_totals()
+        # 25000 + 1500 + 500 = 27000 subtotal + 4500 tax = 31500
+        self.assertEqual(quot.grand_total, Decimal("31500.00"))
+
+        # First conversion
+        res1 = self.client.post(f"/api/v1/quotations/{quot.id}/convert-order/")
+        self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res1.data["created"])
+
+        # Duplicate conversion request must NOT create a second Sales Order
+        res2 = self.client.post(f"/api/v1/quotations/{quot.id}/convert-order/")
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertFalse(res2.data["created"])
+        self.assertEqual(SalesOrder.objects.filter(quotation=quot).count(), 1)
+
+    def test_phase4_inventory_po_transfer_and_negative_stock_prevention(self):
+        """Verify PO receiving, warehouse-to-technician transfer, and negative stock prevention."""
+        from .models import Supplier, Warehouse, PurchaseOrder, PurchaseOrderLine, Stock, TechnicianStock, StockMovement
+        self.client.force_authenticate(user=self.admin)
+
+        supplier = Supplier.objects.create(name="AquaParts India", phone="9900011223")
+        wh = Warehouse.objects.create(name="Pune Central Warehouse", code="WH-PUNE", branch=self.branch, is_main=True)
+
+        po = PurchaseOrder.objects.create(supplier=supplier, warehouse=wh, created_by=self.admin)
+        PurchaseOrderLine.objects.create(
+            purchase_order=po, product=self.filter_part,
+            quantity=Decimal("10"), unit_price=Decimal("200.00"), tax_rate=Decimal("18.00")
+        )
+        po.recalculate_totals()
+
+        # Receive PO
+        recv_res = self.client.post(f"/api/v1/purchase-orders/{po.id}/receive/")
+        self.assertEqual(recv_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(recv_res.data["status"], "RECEIVED")
+
+        stock = Stock.objects.get(warehouse=wh, product=self.filter_part)
+        self.assertEqual(stock.quantity, Decimal("10.00"))
+
+        # Transfer 4 filters to Technician 1
+        tr_res = self.client.post("/api/v1/inventory/transfers/", {
+            "from_warehouse": wh.id,
+            "to_technician": self.tech1.id,
+            "product": self.filter_part.id,
+            "quantity": "4",
+            "notes": "Weekly van stock"
+        }, format="json")
+        self.assertEqual(tr_res.status_code, status.HTTP_201_CREATED)
+
+        stock.refresh_from_db()
+        self.assertEqual(stock.quantity, Decimal("6.00"))
+        tech_stock = TechnicianStock.objects.get(technician=self.tech1, product=self.filter_part)
+        self.assertEqual(tech_stock.quantity, Decimal("4.00"))
+
+        # Attempting to transfer 20 (more than 6 available) must fail
+        fail_res = self.client.post("/api/v1/inventory/transfers/", {
+            "from_warehouse": wh.id,
+            "to_technician": self.tech1.id,
+            "product": self.filter_part.id,
+            "quantity": "20"
+        }, format="json")
+        self.assertEqual(fail_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertGreaterEqual(StockMovement.objects.count(), 2)
+
+    def test_phase5_installation_equipment_serial_uniqueness_and_warranty(self):
+        """Verify installation completion registers equipment, warranty, readings, and filter schedules."""
+        from .models import Installation, Equipment, EquipmentWarranty, EquipmentFilter
+        self.client.force_authenticate(user=self.admin)
+
+        inst = Installation.objects.create(
+            customer=self.customer, customer_site=self.site,
+            assigned_technician=self.tech1, status="assigned"
+        )
+
+        comp_res = self.client.post(f"/api/v1/installations/{inst.id}/complete/", {
+            "equipment_items": [
+                {"product_id": self.purifier.id, "serial": "AQ-SN-2026-001"}
+            ],
+            "checklist": {
+                "confirm_customer": True,
+                "verify_serial": True,
+                "test_leakage": True,
+                "input_tds": 850,
+                "output_tds": 65
+            },
+            "acknowledged_by": "Manager"
+        }, format="json")
+        self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
+
+        eq = Equipment.objects.get(serial="AQ-SN-2026-001")
+        self.assertEqual(eq.status, "active")
+        self.assertTrue(EquipmentWarranty.objects.filter(equipment=eq, status="ACTIVE").exists())
+        self.assertTrue(EquipmentFilter.objects.filter(equipment=eq, product=self.filter_part).exists())
+
+        # By-serial lookup
+        sn_res = self.client.get("/api/v1/equipment/by-serial/AQ-SN-2026-001/")
+        self.assertEqual(sn_res.status_code, status.HTTP_200_OK)
+
+        # Duplicate serial number must be rejected on another installation
+        inst2 = Installation.objects.create(customer=self.customer, customer_site=self.site, status="assigned")
+        dup_res = self.client.post(f"/api/v1/installations/{inst2.id}/complete/", {
+            "equipment_items": [{"product_id": self.purifier.id, "serial": "AQ-SN-2026-001"}]
+        }, format="json")
+        self.assertEqual(dup_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_phase6_service_workflow_technician_restrictions_and_part_consumption(self):
+        """Verify technician job isolation, part deduction from van stock, resolution, and lock."""
+        from .models import ServiceCall, TechnicianStock, Equipment
+        eq = Equipment.objects.create(serial="AQ-SVC-01", model="PureFlow 25L", product=self.purifier, customer=self.customer)
+        TechnicianStock.objects.create(technician=self.tech1, product=self.filter_part, quantity=Decimal("3"))
+
+        sc1 = ServiceCall.objects.create(
+            customer=self.customer, customer_site=self.site,
+            equipment="PureFlow 25L", equipment_item=eq,
+            service_category="filter_replacement", problem_description="Low water flow"
+        )
+        sc2 = ServiceCall.objects.create(
+            customer=self.customer, equipment="Other Unit",
+            assigned_technician=self.tech2, problem_description="Leakage"
+        )
+
+        # Admin assigns sc1 to tech1
+        self.client.force_authenticate(user=self.admin)
+        assign_res = self.client.post(f"/api/v1/service-calls/{sc1.id}/assign/", {
+            "technician_id": self.tech1.id, "scheduled_date": "2026-11-27"
+        }, format="json")
+        self.assertEqual(assign_res.status_code, status.HTTP_200_OK)
+
+        # Tech 1 only sees sc1, NOT sc2
+        self.client.force_authenticate(user=self.tech_user1)
+        list_res = self.client.get("/api/v1/service-calls/")
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        ids = [item["id"] for item in list_res.data]
+        self.assertIn(sc1.id, ids)
+        self.assertNotIn(sc2.id, ids)
+
+        # Tech 1 starts visit
+        start_res = self.client.post(f"/api/v1/service-calls/{sc1.id}/start/", {}, format="json")
+        self.assertEqual(start_res.status_code, status.HTTP_201_CREATED)
+        visit_id = start_res.data["id"]
+
+        # Tech 1 consumes 1 filter part from TechnicianStock
+        part_res = self.client.post(f"/api/v1/service-calls/{sc1.id}/consume-part/", {
+            "product_id": self.filter_part.id,
+            "quantity": "1",
+            "visit_id": visit_id
+        }, format="json")
+        self.assertEqual(part_res.status_code, status.HTTP_201_CREATED)
+
+        ts = TechnicianStock.objects.get(technician=self.tech1, product=self.filter_part)
+        self.assertEqual(ts.quantity, Decimal("2.00"))
+
+        # Tech 1 resolves ticket with TDS readings
+        res_res = self.client.post(f"/api/v1/service-calls/{sc1.id}/resolve/", {
+            "visit_id": visit_id,
+            "resolution_summary": "Replaced choked sediment filter",
+            "input_tds": 800,
+            "output_tds": 55,
+            "customer_acknowledged": True
+        }, format="json")
+        self.assertEqual(res_res.status_code, status.HTTP_200_OK)
+
+        # Tech 1 cannot close/lock ticket
+        tech_close = self.client.post(f"/api/v1/service-calls/{sc1.id}/close/")
+        self.assertEqual(tech_close.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin closes and locks ticket
+        self.client.force_authenticate(user=self.admin)
+        admin_close = self.client.post(f"/api/v1/service-calls/{sc1.id}/close/")
+        self.assertEqual(admin_close.status_code, status.HTTP_200_OK)
+        sc1.refresh_from_db()
+        self.assertTrue(sc1.is_locked)
+
+    def test_phase7_and_8_amc_renewal_payments_dashboard_and_reminders(self):
+        """Verify AMC renewal, partial payment allocation, dashboard summary, and scheduled tasks."""
+        from datetime import date, timedelta
+        from .models import AMCPlan, AMCContract, Invoice
+        from .tasks import run_daily_erp_reminders
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. AMC Plan & Renewal
+        plan = AMCPlan.objects.create(
+            name="Gold Comprehensive", code="AMC-GOLD",
+            plan_type="COMPREHENSIVE", duration_months=12, price=Decimal("4500.00")
+        )
+        today = date.today()
+        amc = AMCContract.objects.create(
+            contract_id="AMC-9001", customer=self.customer, plan=plan,
+            start_date=today - timedelta(days=350),
+            end_date=today + timedelta(days=15),
+            contract_value=Decimal("4500.00")
+        )
+        renew_res = self.client.post(f"/api/v1/amc-contracts/{amc.id}/renew/", {}, format="json")
+        self.assertEqual(renew_res.status_code, status.HTTP_201_CREATED)
+        amc.refresh_from_db()
+        self.assertEqual(amc.contract_status, "RENEWED")
+
+        # 2. Invoice & Partial Payment Allocation
+        inv = Invoice.objects.create(
+            customer=self.customer, invoice_type="PRODUCT_SALES",
+            grand_total=Decimal("10000.00")
+        )
+        pay1 = self.client.post(f"/api/v1/invoices/{inv.id}/allocate-payment/", {
+            "amount": "4000.00", "method": "UPI", "reference_number": "UPI-REF-001"
+        }, format="json")
+        self.assertEqual(pay1.status_code, status.HTTP_201_CREATED)
+        inv.refresh_from_db()
+        self.assertEqual(inv.payment_status, "PARTIAL")
+
+        # Duplicate payment reference rejected
+        dup_pay = self.client.post(f"/api/v1/invoices/{inv.id}/allocate-payment/", {
+            "amount": "4000.00", "method": "UPI", "reference_number": "UPI-REF-001"
+        }, format="json")
+        self.assertEqual(dup_pay.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Dashboard Summary
+        dash_res = self.client.get("/api/v1/dashboard/summary/")
+        self.assertEqual(dash_res.status_code, status.HTTP_200_OK)
+        self.assertIn("cards", dash_res.data)
+        self.assertGreaterEqual(dash_res.data["cards"]["total_customers"], 1)
+
+        # 4. Scheduled Reminder Task
+        task_res = run_daily_erp_reminders()
+        self.assertIn("reminders_created", task_res)

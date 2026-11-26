@@ -9,3 +9,7 @@ psycopg2-binary
 waitress
 gunicorn
 pymysql
+celery
+redis
+PyYAML
+uritemplate

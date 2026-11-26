@@ -1,0 +1,58 @@
+version: '3.9'
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-water_erp}
+      POSTGRES_USER: ${DB_USER:-erp_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme_strong_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-erp_user} -d ${DB_NAME:-water_erp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+
+  web:
+    build: ./backend/smartcrm
+    command: gunicorn smartcrm.wsgi:application --bind 0.0.0.0:8000 --workers 4
+    volumes:
+      - ./frontend/dist:/app/frontend/dist
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/smartcrm/.env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  celery_worker:
+    build: ./backend/smartcrm
+    command: celery -A smartcrm worker -l info
+    env_file:
+      - ./backend/smartcrm/.env
+    depends_on:
+      - db
+      - redis
+
+  celery_beat:
+    build: ./backend/smartcrm
+    command: celery -A smartcrm beat -l info
+    env_file:
+      - ./backend/smartcrm/.env
+    depends_on:
+      - db
+      - redis
+
+volumes:
+  postgres_data:
+  redis_data:
