@@ -17,6 +17,9 @@ import { Installations } from './pages/Installations';
 import { Equipment } from './pages/Equipment';
 import { ServiceCalls } from './pages/ServiceCalls';
 import { AMCWarranty } from './pages/AMCWarranty';
+import { AMCContracts } from './pages/AMCContracts';
+import { ServiceReminders } from './pages/ServiceReminders';
+import { WarrantyClaims } from './pages/WarrantyClaims';
 import { Maintenance } from './pages/Maintenance';
 import { Finance } from './pages/Finance';
 import { Payments } from './pages/Payments';
@@ -62,6 +65,9 @@ export function App() {
             <Route path="equipment" element={<Equipment />} />
             <Route path="service-calls" element={<ServiceCalls />} />
             <Route path="amc" element={<AMCWarranty />} />
+            <Route path="amc-contracts" element={<AMCContracts />} />
+            <Route path="service-reminders" element={<ServiceReminders />} />
+            <Route path="warranty-claims" element={<WarrantyClaims />} />
             <Route path="maintenance" element={<Maintenance />} />
             <Route path="finance" element={<Finance />} />
             <Route path="payments" element={<Payments />} />

@@ -3,7 +3,8 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Droplets, LayoutDashboard, Users, FlaskConical, Package, Target, MessageSquare,
   FileSpreadsheet, ShoppingCart, Warehouse, Truck, Wrench, Cpu, ShieldCheck,
-  BellRing, Receipt, CreditCard, BarChart3, UserCog, History, LogOut, Menu, X, Bell
+  BellRing, Receipt, CreditCard, BarChart3, UserCog, History, LogOut, Menu, X, Bell,
+  ClipboardList, AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -47,8 +48,10 @@ export const Layout = () => {
         { to: '/installations', label: 'Installations', icon: Wrench, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
         { to: '/equipment', label: 'Equipment & Serials', icon: Cpu, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
         { to: '/service-calls', label: 'Service Tickets', icon: Wrench, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
-        { to: '/amc', label: 'AMC Contracts', icon: ShieldCheck, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'sales_executive'] },
-        { to: '/maintenance', label: 'Reminders & Claims', icon: BellRing, roles: ['super_admin', 'admin', 'office_staff', 'service_manager'] },
+        { to: '/amc-contracts', label: 'AMC Contracts', icon: ShieldCheck, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'sales_executive'] },
+        { to: '/service-reminders', label: 'Service Reminders', icon: BellRing, roles: ['super_admin', 'admin', 'office_staff', 'service_manager', 'technician'] },
+        { to: '/warranty-claims', label: 'Warranty Claims', icon: AlertTriangle, roles: ['super_admin', 'admin', 'office_staff', 'service_manager'] },
+        { to: '/maintenance', label: 'Maintenance Planner', icon: ClipboardList, roles: ['super_admin', 'admin', 'office_staff', 'service_manager'] },
       ],
     },
     {
