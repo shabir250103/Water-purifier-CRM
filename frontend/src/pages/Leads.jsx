@@ -60,13 +60,8 @@ export const Leads = () => {
 
   const handleConvertToEnquiry = async (row) => {
     try {
-      await apiClient.post('/enquiries/', {
-        customer: row.customer,
-        status: 'open',
-        remarks: row.notes || `Converted from Lead #${row.id} (${row.source || 'Direct'})`,
-      });
-      await apiClient.patch(`/leads/${row.id}/`, { stage: 'CONTACTED' });
-      setMsg(`Lead #${row.id} converted to Enquiry.`);
+      const res = await apiClient.post(`/leads/${row.id}/convert-to-enquiry/`);
+      setMsg(`Lead #${row.id} converted to Enquiry INQ-${res.data.doc_num || res.data.id}.`);
       fetchAll();
     } catch (err) {
       setMsg(err.response?.data?.error || 'Conversion failed.');
@@ -75,8 +70,8 @@ export const Leads = () => {
 
   const handleConvertToWaterTest = async (row) => {
     try {
-      await apiClient.patch(`/leads/${row.id}/`, { stage: 'WATER_TEST_PENDING' });
-      setMsg(`Lead #${row.id} moved to Water Test Pending. Open Water Quality Tests to record TDS.`);
+      const res = await apiClient.post(`/leads/${row.id}/convert-to-water-test/`);
+      setMsg(`Draft water test ${res.data.test_code || ''} created. Record TDS on Water Quality Tests.`);
       fetchAll();
     } catch (err) {
       setMsg(err.response?.data?.error || 'Update failed.');

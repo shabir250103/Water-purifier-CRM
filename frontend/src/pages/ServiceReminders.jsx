@@ -6,8 +6,8 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { FormModal } from '../components/ui/FormModal';
 
 const EMPTY_FORM = {
-  customer: '', equipment: '', reminder_type: 'Filter Change',
-  due_date: '', notes: '', status: 'pending',
+  customer: '', equipment: '', reminder_type: 'FILTER_DUE',
+  due_date: '', notes: '', status: 'PENDING',
 };
 
 export const ServiceReminders = () => {
@@ -47,7 +47,7 @@ export const ServiceReminders = () => {
       reminder_type: row.reminder_type || 'Filter Change',
       due_date: row.due_date || '',
       notes: row.notes || '',
-      status: row.status || 'pending',
+      status: row.status || 'PENDING',
     });
     setModalOpen(true);
   };
@@ -72,7 +72,7 @@ export const ServiceReminders = () => {
 
   const handleMarkDone = async (id) => {
     try {
-      await apiClient.patch(`/service-reminders/${id}/`, { status: 'completed' });
+      await apiClient.patch(`/service-reminders/${id}/`, { status: 'COMPLETED' });
       setMsg('Reminder marked as completed.');
       fetchAll();
     } catch (err) {
@@ -84,15 +84,14 @@ export const ServiceReminders = () => {
     (!statusFilter || r.status === statusFilter) &&
     (!typeFilter || r.reminder_type === typeFilter)
   );
-
-  // KPI cards
-  const pending = reminders.filter(r => r.status === 'pending').length;
+  // KPI cards — status is UPPERCASE from API (PENDING, SENT, COMPLETED, DISMISSED)
+  const pending = reminders.filter(r => r.status === 'PENDING' || r.status === 'SENT').length;
   const overdue = reminders.filter(r => {
-    if (!r.due_date || r.status === 'completed') return false;
+    if (!r.due_date || r.status === 'COMPLETED' || r.status === 'DISMISSED') return false;
     return new Date(r.due_date) < new Date();
   }).length;
   const dueThisWeek = reminders.filter(r => {
-    if (!r.due_date || r.status === 'completed') return false;
+    if (!r.due_date || r.status === 'COMPLETED' || r.status === 'DISMISSED') return false;
     const days = (new Date(r.due_date) - new Date()) / (1000 * 60 * 60 * 24);
     return days >= 0 && days <= 7;
   }).length;
@@ -155,9 +154,10 @@ export const ServiceReminders = () => {
             value: statusFilter,
             onChange: setStatusFilter,
             options: [
-              { value: 'pending', label: 'Pending' },
-              { value: 'completed', label: 'Completed' },
-              { value: 'overdue', label: 'Overdue' },
+              { value: 'PENDING', label: 'Pending' },
+              { value: 'SENT', label: 'Sent' },
+              { value: 'COMPLETED', label: 'Completed' },
+              { value: 'DISMISSED', label: 'Dismissed' },
             ],
           },
           {
@@ -165,10 +165,10 @@ export const ServiceReminders = () => {
             value: typeFilter,
             onChange: setTypeFilter,
             options: [
-              { value: 'Filter Change', label: 'Filter Change' },
-              { value: 'Annual Service', label: 'Annual Service' },
-              { value: 'AMC Renewal', label: 'AMC Renewal' },
-              { value: 'Preventive', label: 'Preventive' },
+              { value: 'FILTER_DUE', label: 'Filter Replacement Due' },
+              { value: 'AMC_EXPIRY', label: 'AMC Expiry Approaching' },
+              { value: 'WARRANTY_EXPIRY', label: 'Warranty Expiry' },
+              { value: 'ROUTINE_SERVICE', label: 'Routine / Preventive' },
             ],
           },
         ]}
@@ -194,8 +194,8 @@ export const ServiceReminders = () => {
             render: (r) => {
               if (!r.due_date) return '-';
               const days = Math.ceil((new Date(r.due_date) - new Date()) / (1000 * 60 * 60 * 24));
-              const isOverdue = days < 0 && r.status !== 'completed';
-              const isSoon = days >= 0 && days <= 7 && r.status !== 'completed';
+              const isOverdue = days < 0 && r.status !== 'COMPLETED' && r.status !== 'DISMISSED';
+              const isSoon = days >= 0 && days <= 7 && r.status !== 'COMPLETED' && r.status !== 'DISMISSED';
               return (
                 <span className={`text-sm font-medium ${isOverdue ? 'text-red-600' : isSoon ? 'text-orange-600' : 'text-slate-700'}`}>
                   {new Date(r.due_date).toLocaleDateString('en-IN')}
@@ -217,7 +217,7 @@ export const ServiceReminders = () => {
                 <button onClick={() => openEdit(r)} title="Edit" className="rounded-lg border border-blue-200 bg-blue-50 p-1.5 text-blue-800 hover:bg-blue-100">
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
-                {r.status !== 'completed' && (
+                {r.status !== 'COMPLETED' && r.status !== 'DISMISSED' && (
                   <button onClick={() => handleMarkDone(r.id)} className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-green-700">
                     <CheckCircle className="h-3.5 w-3.5" /> Done
                   </button>
@@ -254,10 +254,10 @@ export const ServiceReminders = () => {
               <label className="mb-1 block text-xs font-semibold text-slate-600">Reminder Type *</label>
               <select required value={form.reminder_type} onChange={e => setForm({ ...form, reminder_type: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
-                <option value="Filter Change">Filter Change</option>
-                <option value="Annual Service">Annual Service</option>
-                <option value="AMC Renewal">AMC Renewal</option>
-                <option value="Preventive">Preventive Maintenance</option>
+                <option value="FILTER_DUE">Filter Replacement Due</option>
+                <option value="AMC_EXPIRY">AMC Expiry Approaching</option>
+                <option value="WARRANTY_EXPIRY">Warranty Expiry Approaching</option>
+                <option value="ROUTINE_SERVICE">Routine Preventive Maintenance</option>
               </select>
             </div>
             <div>
@@ -272,9 +272,10 @@ export const ServiceReminders = () => {
               <label className="mb-1 block text-xs font-semibold text-slate-600">Status</label>
               <select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
-                <option value="pending">Pending</option>
-                <option value="completed">Completed</option>
-                <option value="overdue">Overdue</option>
+                <option value="PENDING">Pending</option>
+                <option value="SENT">Sent</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="DISMISSED">Dismissed</option>
               </select>
             </div>
           )}

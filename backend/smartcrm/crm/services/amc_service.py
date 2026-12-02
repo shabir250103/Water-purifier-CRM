@@ -3,7 +3,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 
-from ..models import AMCContract, AMCContractEquipment, AuditLog
+from ..models import AMCContract, AMCContractEquipment, AuditLog, WarrantyClaim, EquipmentWarranty
 from .installation_service import add_months
 
 
@@ -79,3 +79,42 @@ def renew_amc_contract(
     )
 
     return new_contract
+
+
+@transaction.atomic
+def decide_warranty_claim(claim: WarrantyClaim, decision: str, resolution_notes: str = "", user=None) -> WarrantyClaim:
+    """Approve or reject a pending warranty claim."""
+    decision = (decision or "").lower()
+    if decision not in ("approve", "reject"):
+        raise ValidationError("Decision must be approve or reject.")
+
+    locked = WarrantyClaim.objects.select_for_update().get(pk=claim.pk)
+    if locked.status not in ("PENDING",):
+        raise ValidationError(f"Claim is already {locked.status}.")
+
+    locked.status = "APPROVED" if decision == "approve" else "REJECTED"
+    locked.approved_by = user
+    locked.resolution_notes = resolution_notes or locked.resolution_notes
+    locked.save()
+    AuditLog.objects.create(
+        user=user,
+        action="STATUS_CHANGE",
+        model_name="WarrantyClaim",
+        object_id=str(locked.id),
+        details={"claim_number": locked.claim_number, "status": locked.status},
+    )
+    return locked
+
+
+def find_warranty_by_card(card_number: str) -> EquipmentWarranty:
+    card = (card_number or "").strip().upper()
+    if not card:
+        raise ValidationError("Warranty card number is required.")
+    warranty = (
+        EquipmentWarranty.objects.select_related("equipment", "equipment__customer", "equipment__product")
+        .filter(warranty_card_number__iexact=card)
+        .first()
+    )
+    if not warranty:
+        raise ValidationError(f"No warranty card found for '{card_number}'.")
+    return warranty

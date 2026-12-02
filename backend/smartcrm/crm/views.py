@@ -7,6 +7,17 @@ from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from django.core.exceptions import ValidationError as DjangoValidationError
+from .permissions import RoleBasedAccessPermission
+from .services.sales_service import (
+    convert_enquiry_to_quotation,
+    convert_lead_to_enquiry,
+    convert_lead_to_water_test,
+    convert_water_test_to_quotation,
+    convert_sales_order_to_invoice,
+    schedule_installation_from_sales_order,
+)
+from .serializers_erp import InstallationSerializer
 from django_filters.rest_framework import DjangoFilterBackend
 from decimal import Decimal
 
@@ -87,7 +98,8 @@ class SoftModelViewSet(viewsets.ModelViewSet):
 class CustomerViewSet(SoftModelViewSet):
     queryset = Customer.objects.all().order_by("-id")
     serializer_class = CustomerSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff", "service_manager"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["category", "status", "city", "branch", "customer_type"]
     search_fields = ["name", "phone", "alt_phone", "email", "code", "contact_person", "gstin"]
@@ -149,7 +161,8 @@ class CustomerSiteViewSet(SoftModelViewSet):
     """ViewSet for managing customer installation sites."""
     queryset = CustomerSite.objects.filter(is_active=True).order_by("-is_primary", "id")
     serializer_class = CustomerSiteSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["customer", "water_source", "city", "is_primary"]
     search_fields = ["site_name", "contact_person", "contact_number", "city", "customer__name"]
@@ -163,7 +176,8 @@ class ProductViewSet(SoftModelViewSet):
     """
     queryset = Product.objects.all().order_by("id")
     serializer_class = ProductSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff", "inventory_manager", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["category", "product_type", "brand", "is_active"]
     search_fields = ["product_code", "name", "brand", "series", "model_number", "description", "category"]
@@ -235,7 +249,8 @@ class WaterQualityTestViewSet(SoftModelViewSet):
     """
     queryset = WaterQualityTest.objects.all().order_by("-test_date", "-id")
     serializer_class = WaterQualityTestSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["customer", "customer_site", "water_source", "recommended_technology"]
     search_fields = ["test_code", "customer__name", "technician_name", "water_source"]
@@ -274,6 +289,18 @@ class WaterQualityTestViewSet(SoftModelViewSet):
             "matching_products": products_data
         }, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=["post"], url_path="convert-to-quotation")
+    def convert_to_quotation(self, request, pk=None):
+        test = self.get_object()
+        try:
+            quotation, created = convert_water_test_to_quotation(test, user=request.user)
+            return Response(
+                QuotationSerializer(quotation).data,
+                status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            )
+        except DjangoValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
 
 class CompanyViewSet(viewsets.ModelViewSet):
     queryset = Company.objects.all()
@@ -288,7 +315,8 @@ class InquiryViewSet(viewsets.ModelViewSet):
     
     queryset = Inquiry.objects.all().order_by("-id")
     serializer_class = InquirySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff"]
 
     def get_queryset(self):
         """Return all enquiries (no soft delete filtering)"""
@@ -445,19 +473,21 @@ class InquiryViewSet(viewsets.ModelViewSet):
             activity.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @action(detail=True, methods=["get"], url_path="convert-to-quotation")
+    @action(detail=True, methods=["get", "post"], url_path="convert-to-quotation")
     def convert_to_quotation(self, request, pk=None):
-        """
-        Fetch Inquiry header and items and prepare data for
-        pre-filling a quotation dialog (payload matches QuotationSerializer).
-        ✅ UPDATED: Automatically changes enquiry status to 'converted'
-        """
+        """GET: read-only quotation preview. POST: atomically create quotation and mark converted."""
         inquiry = self.get_object()
-        
-        # ✅ UPDATE STATUS TO CONVERTED
-        inquiry.status = "converted"
-        inquiry.save()
-        
+
+        if request.method == "POST":
+            try:
+                quotation, created = convert_enquiry_to_quotation(inquiry, user=request.user)
+                return Response(
+                    QuotationSerializer(quotation).data,
+                    status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+                )
+            except DjangoValidationError as e:
+                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
         items = inquiry.items.all()
 
         # Build items in the shape QuotationSerializer/QuotationLine expects
@@ -507,6 +537,8 @@ class QuotationViewSet(viewsets.ModelViewSet):
 
     queryset = Quotation.objects.all().order_by("-id")
     serializer_class = QuotationSerializer
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff"]
 
     def get_queryset(self):
         """Return all quotations (no soft delete filtering)"""
@@ -741,6 +773,8 @@ class QuotationViewSet(viewsets.ModelViewSet):
 class SalesOrderViewSet(SoftModelViewSet):
     queryset = SalesOrder.objects.all()
     serializer_class = SalesOrderSerializer
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff"]
 
     @action(detail=True, methods=["get", "post"], url_path="items")
     def items(self, request, pk=None):
@@ -760,81 +794,32 @@ class SalesOrderViewSet(SoftModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="convert-to-invoice")
     def convert_to_invoice(self, request, pk=None):
-        """Convert SalesOrder to Invoice"""
+        """Convert SalesOrder to Invoice (idempotent)."""
+        order = self.get_object()
         try:
-            order = self.get_object()
-            
-            # Check if customer exists
-            if not order.customer:
-                return Response(
-                    {"error": "Sales order has no customer assigned"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            convertible_lines = order.lines.filter(open_qty__gt=0)
-
-            if not convertible_lines.exists():
-                return Response(
-                    {"error": "All order items already invoiced"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # Create invoice with overall_discount from sales order
-            invoice = Invoice.objects.create(
-                customer=order.customer,
-                doc_date=timezone.now(),
-                status="Open",
-                executivename=getattr(order, "executivename", ""),
-                overall_discount=order.overall_discount,  # Copy overall discount
-            )
-
-            # Create invoice lines
-            for line in convertible_lines:
-                # Calculate totals (basic implementation - adjust if tax logic is complex)
-                line_total = line.price * line.open_qty
-                if line.discount_percent:
-                    line_total -= (line_total * line.discount_percent / 100)
-                if line.tax_percent:
-                    line_total += (line_total * line.tax_percent / 100)
-                
-                InvoiceLine.objects.create(
-                    doc_entry=invoice,
-                    line_num=line.line_num,
-                    item=line.item,
-                    quantity=line.open_qty,
-                    open_qty=line.open_qty,
-                    price=line.price,
-                    uom=line.uom,  # Copy UOM
-                    discount_percent=line.discount_percent, # Copy Discount
-                    tax_percent=line.tax_percent, # Copy Tax
-                    hsn_code=line.hsn_code, # Copy HSN
-                    line_total=line_total # Save Calculated Total
-                )
-
-                line.open_qty = 0
-                line.save()
-
-            # Recalculate invoice totals from lines
-            invoice.recalculate_totals()
-
-            # Close order if all lines are invoiced
-            if not order.lines.filter(open_qty__gt=0).exists():
-                order.status = "Closed"
-                order.save()
-
+            invoice, created = convert_sales_order_to_invoice(order, user=request.user)
             return Response(
-                {"invoice_id": invoice.id, "message": "Invoice created successfully"},
-                status=status.HTTP_201_CREATED,
+                {
+                    "invoice_id": invoice.id,
+                    "invoice_num": invoice.invoice_num,
+                    "message": "Invoice created successfully" if created else "Invoice already exists for this sales order.",
+                },
+                status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
             )
-            
-        except Exception as e:
-            print(f"❌ ERROR in convert_to_invoice: {str(e)}")
-            import traceback
-            traceback.print_exc()
+        except DjangoValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=["post"], url_path="schedule-installation")
+    def schedule_installation(self, request, pk=None):
+        order = self.get_object()
+        try:
+            inst, created = schedule_installation_from_sales_order(order, user=request.user)
             return Response(
-                {"error": f"Failed to convert to invoice: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                InstallationSerializer(inst).data,
+                status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
             )
+        except DjangoValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class DeliveryViewSet(SoftModelViewSet):
@@ -898,6 +883,8 @@ class DeliveryViewSet(SoftModelViewSet):
 class InvoiceViewSet(SoftModelViewSet):
     queryset = Invoice.objects.all().order_by('-doc_num')
     serializer_class = InvoiceSerializer
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["accountant", "office_staff"]
 
     @action(detail=True, methods=["get", "post"], url_path="items")
     def items(self, request, pk=None):
@@ -919,6 +906,8 @@ class InvoiceViewSet(SoftModelViewSet):
 class PaymentViewSet(SoftModelViewSet):
     queryset = Payment.objects.all()
     serializer_class = PaymentSerializer
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["accountant", "office_staff"]
 
     def perform_create(self, serializer):
         payment = serializer.save()
@@ -1040,6 +1029,8 @@ class EquipmentViewSet(SoftModelViewSet):
 class AMCContractViewSet(SoftModelViewSet):
     queryset = AMCContract.objects.all().select_related('customer').prefetch_related('equipment_covered')
     serializer_class = AMCContractSerializer
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["office_staff", "service_manager", "sales_executive"]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['contract_id', 'customer__name', 'customer__code']
     ordering_fields = ['contract_id', 'start_date', 'contract_value']
@@ -1067,6 +1058,32 @@ class AMCContractViewSet(SoftModelViewSet):
 class LeadViewSet(SoftModelViewSet):
     queryset = Lead.objects.all()
     serializer_class = LeadSerializer
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["sales_executive", "office_staff"]
+
+    @action(detail=True, methods=["post"], url_path="convert-to-enquiry")
+    def convert_to_enquiry(self, request, pk=None):
+        lead = self.get_object()
+        try:
+            inquiry, created = convert_lead_to_enquiry(lead, user=request.user)
+            return Response(
+                InquirySerializer(inquiry).data,
+                status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            )
+        except DjangoValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=["post"], url_path="convert-to-water-test")
+    def convert_to_water_test(self, request, pk=None):
+        lead = self.get_object()
+        try:
+            test, created = convert_lead_to_water_test(lead, user=request.user)
+            return Response(
+                WaterQualityTestSerializer(test).data,
+                status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            )
+        except DjangoValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 class DashboardViewSet(viewsets.ViewSet):
     """

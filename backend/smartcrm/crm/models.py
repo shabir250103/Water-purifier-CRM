@@ -1866,12 +1866,34 @@ class EquipmentWarranty(models.Model):
     ]
 
     equipment = models.ForeignKey(Equipment, on_delete=models.CASCADE, related_name="warranties")
+    warranty_card_number = models.CharField(max_length=40, unique=True, blank=True, null=True)
     warranty_type = models.CharField(max_length=20, choices=WARRANTY_TYPE_CHOICES, default="STANDARD")
     start_date = models.DateField()
     end_date = models.DateField()
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="ACTIVE")
     terms = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.warranty_card_number:
+            year = timezone.now().year
+            prefix = f"WC-{year}-"
+            last = (
+                EquipmentWarranty.objects.filter(warranty_card_number__startswith=prefix)
+                .order_by("-warranty_card_number")
+                .first()
+            )
+            next_num = 1
+            if last and last.warranty_card_number:
+                try:
+                    next_num = int(last.warranty_card_number.rsplit("-", 1)[-1]) + 1
+                except ValueError:
+                    next_num = EquipmentWarranty.objects.count() + 1
+            self.warranty_card_number = f"{prefix}{next_num:04d}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.warranty_card_number or 'WC'} ({self.equipment.serial})"
 
 
 class EquipmentReading(models.Model):

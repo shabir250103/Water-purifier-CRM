@@ -16,8 +16,8 @@ import { TechnicianStock } from './pages/TechnicianStock';
 import { Installations } from './pages/Installations';
 import { Equipment } from './pages/Equipment';
 import { ServiceCalls } from './pages/ServiceCalls';
-import { AMCWarranty } from './pages/AMCWarranty';
 import { AMCContracts } from './pages/AMCContracts';
+import { Sales } from './pages/Sales';
 import { ServiceReminders } from './pages/ServiceReminders';
 import { WarrantyClaims } from './pages/WarrantyClaims';
 import { Maintenance } from './pages/Maintenance';
@@ -58,13 +58,14 @@ export function App() {
             <Route path="leads" element={<Leads />} />
             <Route path="enquiries" element={<Enquiries />} />
             <Route path="quotations" element={<Quotations />} />
+            <Route path="sales" element={<Sales />} />
             <Route path="sales-orders" element={<SalesOrders />} />
             <Route path="inventory" element={<Inventory />} />
             <Route path="technician-stock" element={<TechnicianStock />} />
             <Route path="installations" element={<Installations />} />
             <Route path="equipment" element={<Equipment />} />
             <Route path="service-calls" element={<ServiceCalls />} />
-            <Route path="amc" element={<AMCWarranty />} />
+            <Route path="amc" element={<Navigate to="/amc-contracts" replace />} />
             <Route path="amc-contracts" element={<AMCContracts />} />
             <Route path="service-reminders" element={<ServiceReminders />} />
             <Route path="warranty-claims" element={<WarrantyClaims />} />

@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import apiClient from '../api/client';
 import {
   Droplets, LayoutDashboard, Users, FlaskConical, Package, Target, MessageSquare,
   FileSpreadsheet, ShoppingCart, Warehouse, Truck, Wrench, Cpu, ShieldCheck,
@@ -12,6 +13,8 @@ export const Layout = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
 
   const role = user?.role || 'office_staff';
   const isAdmin = user?.is_superuser || ['super_admin', 'admin'].includes(role);
@@ -39,7 +42,7 @@ export const Layout = () => {
       items: [
         { to: '/products', label: 'Purifier Catalogue', icon: Package, roles: ['super_admin', 'admin', 'sales_executive', 'office_staff', 'inventory_manager', 'service_manager'] },
         { to: '/inventory', label: 'Warehouse Stock', icon: Warehouse, roles: ['super_admin', 'admin', 'inventory_manager'] },
-        { to: '/technician-stock', label: 'Technician Van Stock', icon: Truck, roles: ['super_admin', 'admin', 'inventory_manager', 'service_manager', 'technician'] },
+        { to: '/technician-stock', label: 'Technician Van Stock', icon: Truck, roles: ['technician', 'service_manager'] },
       ],
     },
     {
@@ -70,6 +73,14 @@ export const Layout = () => {
       ],
     },
   ];
+
+  useEffect(() => {
+    apiClient.get('/notifications/')
+      .then((res) => setNotifications(Array.isArray(res.data) ? res.data : res.data.results || []))
+      .catch(() => setNotifications([]));
+  }, []);
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   const handleLogout = () => {
     logout();
@@ -180,9 +191,35 @@ export const Layout = () => {
             <span className="hidden rounded-full bg-teal-50 px-3 py-1 text-xs font-medium text-teal-800 border border-teal-200 sm:inline-flex">
               {user?.role_display || role.replace('_', ' ')}
             </span>
-            <button className="relative rounded-full p-2 text-slate-500 hover:bg-slate-100">
-              <Bell className="h-5 w-5" />
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((open) => !open)}
+                className="relative rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <Bell className="h-5 w-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-500" />
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                  <p className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Notifications</p>
+                  {notifications.length === 0 ? (
+                    <p className="px-2 py-3 text-sm text-slate-500">No notifications yet.</p>
+                  ) : (
+                    <ul className="max-h-72 overflow-y-auto">
+                      {notifications.slice(0, 8).map((n) => (
+                        <li key={n.id} className="border-t border-slate-100 px-2 py-2">
+                          <p className="text-sm font-medium text-slate-800">{n.title}</p>
+                          <p className="text-xs text-slate-500">{n.message}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </header>
 

@@ -77,19 +77,7 @@ export const WaterTests = () => {
 
   const handleConvertToQuotation = async (row) => {
     try {
-      const recRes = await apiClient.get(`/water-tests/${row.id}/recommendation/`);
-      const topProduct = (recRes.data.matching_products || [])[0];
-      const items = topProduct
-        ? [{ line_num: 1, item: topProduct.id, quantity: 1, price: topProduct.price, tax_percent: topProduct.gst_rate || 18 }]
-        : [];
-      const qRes = await apiClient.post('/quotations/', {
-        customer: row.customer,
-        customer_site: row.customer_site || null,
-        water_test: row.id,
-        status: 'Open',
-        installation_charges: 1500,
-        items,
-      });
+      const qRes = await apiClient.post(`/water-tests/${row.id}/convert-to-quotation/`);
       setMsg(`Converted Water Test ${row.test_code} to Quotation ${qRes.data.quotation_num || ''}.`);
     } catch (err) {
       setMsg(err.response?.data?.error || 'Could not convert water test to quotation.');

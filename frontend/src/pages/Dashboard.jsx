@@ -132,7 +132,7 @@ export const Dashboard = () => {
           subtitle={`Monthly Revenue: ₹${Number(cards.monthly_revenue || 0).toLocaleString()}`}
           icon={IndianRupee}
           color="emerald"
-          onClick={() => navigate('/sales')}
+          onClick={() => navigate('/sales-orders')}
         />
         <DashboardCard
           title="Active Equipment"
@@ -159,14 +159,14 @@ export const Dashboard = () => {
           value={cards.amc_expiring_soon ?? 0}
           icon={ShieldCheck}
           color="amber"
-          onClick={() => navigate('/amc')}
+          onClick={() => navigate('/amc-contracts')}
         />
         <DashboardCard
           title="Warranty Expiring (30d)"
           value={cards.warranty_expiring_soon ?? 0}
           icon={TrendingUp}
           color="blue"
-          onClick={() => navigate('/amc')}
+          onClick={() => navigate('/warranty-claims')}
         />
         <DashboardCard
           title="Low Stock Alerts"

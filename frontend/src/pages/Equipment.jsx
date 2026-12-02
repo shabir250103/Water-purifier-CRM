@@ -106,6 +106,7 @@ export const Equipment = () => {
           { header: 'Model', accessor: 'model' },
           { header: 'Customer', accessor: 'customer_name' },
           { header: 'Installed Date', accessor: 'installation_date', render: (r) => r.installation_date || '-' },
+          { header: 'Warranty Card', accessor: 'warranty_card_number', render: (r) => <span className="font-mono text-xs font-semibold text-teal-800">{r.warranty_card_number || r.warranties?.[0]?.warranty_card_number || '—'}</span> },
           { header: 'Warranty End', accessor: 'warranty_end_date', render: (r) => r.warranty_end_date || '-' },
           { header: 'Next Service', accessor: 'next_service_date', render: (r) => r.next_service_date || '-' },
           { header: 'Status', accessor: 'status', render: (r) => <StatusBadge status={r.status} /> },

@@ -58,12 +58,7 @@ export const Enquiries = () => {
 
   const handleConvertToQuotation = async (id) => {
     try {
-      const preview = await apiClient.get(`/enquiries/${id}/convert-to-quotation/`);
-      const qRes = await apiClient.post('/quotations/', {
-        customer: preview.data.customer,
-        status: 'Open',
-        items: preview.data.lines || [],
-      });
+      const qRes = await apiClient.post(`/enquiries/${id}/convert-to-quotation/`);
       setMsg(`Enquiry converted to Quotation ${qRes.data.quotation_num || ''}.`);
       fetchAll();
     } catch (err) {

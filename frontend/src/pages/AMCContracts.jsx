@@ -89,10 +89,10 @@ export const AMCContracts = () => {
 
   const filtered = contracts.filter(c => !statusFilter || c.contract_status === statusFilter);
 
-  // Summary cards
+  // Summary cards — contract_status is UPPERCASE from API
   const active = contracts.filter(c => c.contract_status === 'ACTIVE').length;
   const expiring = contracts.filter(c => {
-    if (!c.end_date) return false;
+    if (!c.end_date || c.contract_status !== 'ACTIVE') return false;
     const days = (new Date(c.end_date) - new Date()) / (1000 * 60 * 60 * 24);
     return days >= 0 && days <= 30;
   }).length;
@@ -168,8 +168,8 @@ export const AMCContracts = () => {
         ]}
         columns={[
           {
-            header: 'Contract #', accessor: 'contract_num',
-            render: (r) => <span className="font-mono text-xs font-semibold text-blue-900">{r.contract_num || `AMC-${r.id}`}</span>,
+            header: 'Contract #', accessor: 'contract_id',
+            render: (r) => <span className="font-mono text-xs font-semibold text-blue-900">{r.contract_id || `AMC-${r.id}`}</span>,
           },
           {
             header: 'Customer', accessor: 'customer_name',
@@ -237,7 +237,7 @@ export const AMCContracts = () => {
               <select value={form.plan} onChange={e => setForm({ ...form, plan: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
                 <option value="">Select Plan (optional)</option>
-                {plans.map(p => <option key={p.id} value={p.id}>{p.plan_name} — ₹{p.price}</option>)}
+                {plans.map(p => <option key={p.id} value={p.id}>{p.name || p.code} — ₹{Number(p.price).toLocaleString()}</option>)}
               </select>
             </div>
           </div>
@@ -248,7 +248,7 @@ export const AMCContracts = () => {
               <select value={form.equipment} onChange={e => setForm({ ...form, equipment: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
                 <option value="">Select Equipment</option>
-                {equipment.map(eq => <option key={eq.id} value={eq.id}>{eq.serial_number} — {eq.product_name || eq.product}</option>)}
+                {equipment.map(eq => <option key={eq.id} value={eq.id}>{eq.serial_number || `EQ-${eq.id}`} — {eq.product_name || eq.product_model || ''}</option>)}
               </select>
             </div>
             <div>

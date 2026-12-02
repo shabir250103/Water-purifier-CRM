@@ -95,13 +95,7 @@ export const SalesOrders = () => {
 
   const handleConvertToInstallation = async (row) => {
     try {
-      const res = await apiClient.post('/installations/', {
-        customer: row.customer,
-        customer_site: row.customer_site || null,
-        sales_order: row.id,
-        status: 'scheduled',
-        notes: `Scheduled from Sales Order ${row.sales_order_num}`,
-      });
+      const res = await apiClient.post(`/sales-orders/${row.id}/schedule-installation/`);
       setMsg(`Installation ${res.data.installation_num || ''} created from Sales Order ${row.sales_order_num}.`);
     } catch (err) {
       setMsg(err.response?.data?.error || 'Could not create installation.');

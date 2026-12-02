@@ -634,7 +634,7 @@ from rest_framework import serializers
 # from .serializers_other import QuotationLineSerializer
 
 class QuotationSerializer(serializers.ModelSerializer):
-    items = QuotationLineSerializer(many=True)
+    items = QuotationLineSerializer(many=True, required=False)
     customer_code = serializers.CharField(source="customer.code", read_only=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True)
     enquiry_id = serializers.SerializerMethodField(read_only=True)
@@ -1458,6 +1458,7 @@ class AMCContractSerializer(serializers.ModelSerializer):
             'start_date', 'end_date', 'contract_value', 'response_time',
             'payment_terms', 'coverage_details', 'terms_conditions',
             'renewal_date', 'revised_value', 'payment_status', 'is_active',
+            'contract_status', 'plan', 'used_visits', 'auto_renew',
             'equipment', 'service_history', 'invoices'
         ]
         read_only_fields = ['id', 'customer_name', 'customer_code', 'service_history', 'invoices']

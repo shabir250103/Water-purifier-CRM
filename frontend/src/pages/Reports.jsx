@@ -78,13 +78,27 @@ export const Reports = () => {
         </div>
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => exportToCsv('sales_report.csv', sales.orders || [])}
+            onClick={() => exportToCsv('sales_report.csv', (sales.orders || []).map((o) => ({
+              sales_order_num: o.sales_order_num,
+              customer_name: o.customer_name,
+              doc_date: o.doc_date,
+              grand_total: o.grand_total,
+              payment_status: o.payment_status,
+              status: o.status,
+            })))}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Download className="h-3.5 w-3.5" /> Export Sales CSV
           </button>
           <button
-            onClick={() => exportToCsv('inventory_report.csv', inventory.items || [])}
+            onClick={() => exportToCsv('inventory_report.csv', (inventory.items || []).map((i) => ({
+              product_code: i.product_code,
+              product_name: i.product_name,
+              warehouse_name: i.warehouse_name,
+              quantity: i.quantity,
+              available_quantity: i.available_quantity,
+              min_stock_level: i.min_stock_level,
+            })))}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Download className="h-3.5 w-3.5" /> Export Inventory CSV

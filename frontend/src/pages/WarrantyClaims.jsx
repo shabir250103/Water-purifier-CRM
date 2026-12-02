@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Pencil, ShieldAlert, CheckCircle, XCircle, Clock } from 'lucide-react';
+import { Plus, Pencil, ShieldAlert, CheckCircle, XCircle, Clock, Search } from 'lucide-react';
 import apiClient from '../api/client';
 import { DataTable } from '../components/ui/DataTable';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { FormModal } from '../components/ui/FormModal';
 
 const EMPTY_FORM = {
-  customer: '', equipment: '', issue_description: '',
+  customer: '', equipment: '', warranty_card_number: '', issue_description: '',
   claim_date: new Date().toISOString().split('T')[0],
-  resolution_notes: '', status: 'pending',
+  resolution_notes: '', status: 'PENDING',
 };
 
 export const WarrantyClaims = () => {
@@ -23,6 +23,8 @@ export const WarrantyClaims = () => {
   const [form, setForm] = useState(EMPTY_FORM);
   const [resolveModal, setResolveModal] = useState(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const [cardSearch, setCardSearch] = useState('');
+  const [cardResult, setCardResult] = useState(null);
 
   const fetchAll = () => {
     setLoading(true);
@@ -46,10 +48,11 @@ export const WarrantyClaims = () => {
     setForm({
       customer: row.customer || '',
       equipment: row.equipment || '',
+      warranty_card_number: row.warranty_card_number || '',
       issue_description: row.issue_description || '',
       claim_date: row.claim_date || new Date().toISOString().split('T')[0],
       resolution_notes: row.resolution_notes || '',
-      status: row.status || 'pending',
+      status: row.status || 'PENDING',
     });
     setModalOpen(true);
   };
@@ -61,6 +64,9 @@ export const WarrantyClaims = () => {
       if (editingId) {
         await apiClient.patch(`/warranty-claims/${editingId}/`, payload);
         setMsg('Warranty claim updated.');
+      } else if (form.warranty_card_number) {
+        await apiClient.post('/warranty-claims/by-card/', payload);
+        setMsg(`Warranty claim submitted for card ${form.warranty_card_number}.`);
       } else {
         await apiClient.post('/warranty-claims/', payload);
         setMsg('Warranty claim submitted.');
@@ -68,40 +74,64 @@ export const WarrantyClaims = () => {
       setModalOpen(false);
       fetchAll();
     } catch (err) {
-      setMsg(err.response?.data?.error || 'Failed to save claim.');
+      const data = err.response?.data;
+      const detail = data?.warranty_card_number || data?.error || data?.detail || 'Failed to save claim.';
+      setMsg(Array.isArray(detail) ? detail[0] : typeof detail === 'object' ? JSON.stringify(detail) : detail);
+    }
+  };
+
+  const handleCardLookup = async (e) => {
+    e.preventDefault();
+    const card = cardSearch.trim().toUpperCase();
+    if (!card) return;
+    try {
+      const res = await apiClient.get(`/equipment-warranties/by-card/${encodeURIComponent(card)}/`);
+      setCardResult({ found: true, ...res.data });
+      const w = res.data.warranty || {};
+      setForm((prev) => ({
+        ...prev,
+        warranty_card_number: w.warranty_card_number || card,
+        customer: w.customer_id || prev.customer,
+        equipment: w.equipment || prev.equipment,
+      }));
+      setMsg(`Warranty card ${w.warranty_card_number} found.`);
+    } catch (err) {
+      setCardResult({ found: false });
+      setMsg(err.response?.data?.error || `No warranty card found for "${card}".`);
     }
   };
 
   const handleApprove = async (id) => {
     try {
-      await apiClient.patch(`/warranty-claims/${id}/`, { status: 'approved', resolution_notes: resolutionNotes });
+      await apiClient.post(`/warranty-claims/${id}/approve/`, { resolution_notes: resolutionNotes });
       setMsg('Claim approved.');
       setResolveModal(null);
       setResolutionNotes('');
       fetchAll();
     } catch (err) {
-      setMsg('Failed to approve claim.');
+      setMsg(err.response?.data?.error || 'Failed to approve claim.');
     }
   };
 
   const handleReject = async (id) => {
     try {
-      await apiClient.patch(`/warranty-claims/${id}/`, { status: 'rejected', resolution_notes: resolutionNotes });
+      await apiClient.post(`/warranty-claims/${id}/reject/`, { resolution_notes: resolutionNotes });
       setMsg('Claim rejected.');
       setResolveModal(null);
       setResolutionNotes('');
       fetchAll();
     } catch (err) {
-      setMsg('Failed to reject claim.');
+      setMsg(err.response?.data?.error || 'Failed to reject claim.');
     }
   };
 
-  const filtered = claims.filter(c => !statusFilter || c.status === statusFilter);
+  const lookedUpClaims = cardResult?.found ? (cardResult.claims || []) : claims;
+  const filtered = lookedUpClaims.filter(c => !statusFilter || c.status === statusFilter);
 
   // KPI
-  const pending = claims.filter(c => c.status === 'pending').length;
-  const approved = claims.filter(c => c.status === 'approved').length;
-  const rejected = claims.filter(c => c.status === 'rejected').length;
+  const pending = claims.filter(c => c.status === 'PENDING').length;
+  const approved = claims.filter(c => c.status === 'APPROVED' || c.status === 'REPLACED').length;
+  const rejected = claims.filter(c => c.status === 'REJECTED').length;
 
   return (
     <div className="space-y-5">
@@ -151,20 +181,88 @@ export const WarrantyClaims = () => {
 
       {msg && <div className="rounded-lg border border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-800">{msg}</div>}
 
+      <form onSubmit={handleCardLookup} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={cardSearch}
+            onChange={(e) => setCardSearch(e.target.value)}
+            placeholder="Check claim by warranty card number (e.g. WC-2026-0001)"
+            className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm"
+          />
+        </div>
+        <button type="submit" className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700">
+          Check Card
+        </button>
+        {cardResult && (
+          <button
+            type="button"
+            onClick={() => { setCardResult(null); setCardSearch(''); }}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50"
+          >
+            Clear
+          </button>
+        )}
+      </form>
+
+      {cardResult && (
+        <div className={`rounded-xl border p-4 text-sm ${cardResult.found ? 'border-teal-200 bg-teal-50' : 'border-red-200 bg-red-50 text-red-700'}`}>
+          {cardResult.found ? (
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="font-mono text-base font-bold text-teal-900">{cardResult.warranty?.warranty_card_number}</p>
+                <p className="text-slate-700">
+                  {cardResult.warranty?.customer_name} — serial {cardResult.warranty?.equipment_serial || cardResult.warranty?.equipment}
+                </p>
+                <p className="text-xs text-teal-800">
+                  Valid {cardResult.warranty?.start_date} to {cardResult.warranty?.end_date}
+                  {cardResult.warranty?.is_valid === false ? ' · expired / inactive' : ' · in warranty'}
+                  {typeof cardResult.warranty?.days_remaining === 'number' ? ` · ${cardResult.warranty.days_remaining} days remaining` : ''}
+                </p>
+                <p className="text-xs text-slate-600">{(cardResult.claims || []).length} claim(s) on this card</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <StatusBadge status={cardResult.warranty?.status} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const w = cardResult.warranty || {};
+                    setEditingId(null);
+                    setForm({
+                      ...EMPTY_FORM,
+                      warranty_card_number: w.warranty_card_number || '',
+                      customer: w.customer_id || '',
+                      equipment: w.equipment || '',
+                    });
+                    setModalOpen(true);
+                  }}
+                  className="rounded-lg bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                >
+                  New Claim on this Card
+                </button>
+              </div>
+            </div>
+          ) : (
+            <span>No warranty card registered with number "{cardSearch}".</span>
+          )}
+        </div>
+      )}
+
       <DataTable
         loading={loading}
         data={filtered}
-        searchPlaceholder="Search by customer, issue..."
+        searchPlaceholder="Search by customer, warranty card, issue..."
         filters={[
           {
             label: 'All Statuses',
             value: statusFilter,
             onChange: setStatusFilter,
             options: [
-              { value: 'pending', label: 'Pending' },
-              { value: 'approved', label: 'Approved' },
-              { value: 'rejected', label: 'Rejected' },
-              { value: 'closed', label: 'Closed' },
+              { value: 'PENDING', label: 'Pending' },
+              { value: 'APPROVED', label: 'Approved' },
+              { value: 'REJECTED', label: 'Rejected' },
+              { value: 'REPLACED', label: 'Replaced' },
             ],
           },
         ]}
@@ -176,6 +274,10 @@ export const WarrantyClaims = () => {
           {
             header: 'Customer', accessor: 'customer_name',
             render: (r) => <span className="font-medium text-slate-900">{r.customer_name || r.customer}</span>,
+          },
+          {
+            header: 'Warranty Card', accessor: 'warranty_card_number',
+            render: (r) => <span className="font-mono text-xs font-semibold text-teal-800">{r.warranty_card_number || '—'}</span>,
           },
           {
             header: 'Equipment', accessor: 'equipment',
@@ -199,7 +301,7 @@ export const WarrantyClaims = () => {
           },
           {
             header: 'Status', accessor: 'status',
-            render: (r) => <StatusBadge status={r.status || 'pending'} />,
+            render: (r) => <StatusBadge status={r.status || 'PENDING'} />,
           },
           {
             header: 'Actions', accessor: 'id',
@@ -208,7 +310,7 @@ export const WarrantyClaims = () => {
                 <button onClick={() => openEdit(r)} title="Edit" className="rounded-lg border border-blue-200 bg-blue-50 p-1.5 text-blue-800 hover:bg-blue-100">
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
-                {r.status === 'pending' && (
+                {r.status === 'PENDING' && (
                   <button
                     onClick={() => { setResolveModal(r); setResolutionNotes(''); }}
                     className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-teal-700"
@@ -225,12 +327,23 @@ export const WarrantyClaims = () => {
       {/* New / Edit Claim Modal */}
       <FormModal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={editingId ? 'Edit Warranty Claim' : 'Submit Warranty Claim'}>
         <form onSubmit={handleSave} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Warranty Card Number *</label>
+            <input
+              required
+              value={form.warranty_card_number}
+              onChange={e => setForm({ ...form, warranty_card_number: e.target.value.toUpperCase() })}
+              placeholder="WC-2026-0001"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+            <p className="mt-1 text-xs text-slate-500">Claims are checked against the warranty card issued at installation.</p>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Customer *</label>
-              <select required value={form.customer} onChange={e => setForm({ ...form, customer: e.target.value })}
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Customer</label>
+              <select value={form.customer} onChange={e => setForm({ ...form, customer: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
-                <option value="">Select Customer</option>
+                <option value="">From warranty card</option>
                 {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
@@ -238,8 +351,8 @@ export const WarrantyClaims = () => {
               <label className="mb-1 block text-xs font-semibold text-slate-600">Equipment (Serial)</label>
               <select value={form.equipment} onChange={e => setForm({ ...form, equipment: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
-                <option value="">Select Equipment</option>
-                {equipment.map(eq => <option key={eq.id} value={eq.id}>{eq.serial_number}</option>)}
+                <option value="">From warranty card</option>
+                {equipment.map(eq => <option key={eq.id} value={eq.id}>{eq.serial || eq.serial_number || `EQ-${eq.id}`}</option>)}
               </select>
             </div>
           </div>

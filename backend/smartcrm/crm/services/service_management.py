@@ -87,6 +87,8 @@ def consume_part_in_service(
     """
     if service_call.is_locked:
         raise ValidationError("Cannot add parts to a closed service ticket.")
+    if service_call.workflow_status != "IN_PROGRESS":
+        raise ValidationError("Parts can only be consumed while the ticket is in progress.")
 
     consume_technician_stock(
         technician=technician,
@@ -206,6 +208,8 @@ def close_service_call(service_call: ServiceCall, user=None) -> ServiceCall:
     """Close and lock a service call so historical records cannot be altered by technicians."""
     if user and getattr(user, "role", None) == "technician":
         raise PermissionDenied("Technicians cannot close/lock service calls directly; Service Manager or Office Staff approval required.")
+    if service_call.workflow_status != "RESOLVED":
+        raise ValidationError("Only resolved tickets can be closed.")
 
     service_call.status = "CL"
     service_call.workflow_status = "CLOSED"

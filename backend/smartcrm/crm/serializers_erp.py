@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 from .models import (
     Supplier, Warehouse, PurchaseOrder, PurchaseOrderLine,
@@ -147,9 +148,25 @@ class InstallationSerializer(serializers.ModelSerializer):
 
 
 class EquipmentWarrantySerializer(serializers.ModelSerializer):
+    customer_id = serializers.IntegerField(source="equipment.customer_id", read_only=True)
+    customer_name = serializers.CharField(source="equipment.customer.name", read_only=True)
+    equipment_serial = serializers.CharField(source="equipment.serial", read_only=True)
+    equipment_model = serializers.CharField(source="equipment.model", read_only=True)
+    is_valid = serializers.SerializerMethodField()
+    days_remaining = serializers.SerializerMethodField()
+
     class Meta:
         model = EquipmentWarranty
         fields = "__all__"
+        read_only_fields = ["id", "warranty_card_number", "created_at"]
+
+    def get_is_valid(self, obj):
+        today = timezone.now().date()
+        return obj.status == "ACTIVE" and obj.end_date >= today
+
+    def get_days_remaining(self, obj):
+        today = timezone.now().date()
+        return (obj.end_date - today).days
 
 
 class EquipmentReadingSerializer(serializers.ModelSerializer):
@@ -166,10 +183,19 @@ class EquipmentDetailSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     warranties = EquipmentWarrantySerializer(many=True, read_only=True)
     readings = EquipmentReadingSerializer(many=True, read_only=True)
+    warranty_card_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Equipment
         fields = "__all__"
+
+    def get_warranty_card_number(self, obj):
+        warranties = list(obj.warranties.all())
+        if not warranties:
+            return None
+        active = next((w for w in warranties if w.status == "ACTIVE"), None)
+        chosen = active or warranties[0]
+        return chosen.warranty_card_number
 
 
 # ============================================================
@@ -281,11 +307,55 @@ class AMCVisitSerializer(serializers.ModelSerializer):
 class WarrantyClaimSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source="customer.name", read_only=True)
     equipment_serial = serializers.CharField(source="equipment.serial", read_only=True)
+    warranty_card_number = serializers.CharField(required=False, allow_blank=True)
 
     class Meta:
         model = WarrantyClaim
         fields = "__all__"
         read_only_fields = ["id", "claim_number", "is_active", "created_at"]
+        extra_kwargs = {
+            "equipment": {"required": False},
+            "customer": {"required": False},
+            "warranty": {"required": False},
+        }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        card = None
+        if instance.warranty_id and instance.warranty:
+            card = instance.warranty.warranty_card_number
+        data["warranty_card_number"] = card
+        return data
+
+    def create(self, validated_data):
+        card = (validated_data.pop("warranty_card_number", None) or "").strip()
+        if card:
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from .services.amc_service import find_warranty_by_card
+            try:
+                warranty = find_warranty_by_card(card)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"warranty_card_number": list(exc.messages) if hasattr(exc, "messages") else [str(exc)]})
+            validated_data["warranty"] = warranty
+            validated_data["equipment"] = warranty.equipment
+            validated_data["customer"] = warranty.equipment.customer
+        elif not validated_data.get("warranty") and validated_data.get("equipment"):
+            eq = validated_data["equipment"]
+            warranty = (
+                eq.warranties.filter(status="ACTIVE").order_by("-end_date").first()
+                or eq.warranties.order_by("-end_date").first()
+            )
+            if warranty:
+                validated_data["warranty"] = warranty
+        if not validated_data.get("equipment") or not validated_data.get("customer"):
+            raise serializers.ValidationError({
+                "warranty_card_number": "Provide a valid warranty card number, or select customer and equipment."
+            })
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        validated_data.pop("warranty_card_number", None)
+        return super().update(instance, validated_data)
 
 
 # ============================================================

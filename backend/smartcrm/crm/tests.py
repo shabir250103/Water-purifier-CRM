@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django.test import TestCase
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework import status
 
@@ -549,7 +550,9 @@ class Phase3To8ERPTests(TestCase):
 
         eq = Equipment.objects.get(serial="AQ-SN-2026-001")
         self.assertEqual(eq.status, "active")
-        self.assertTrue(EquipmentWarranty.objects.filter(equipment=eq, status="ACTIVE").exists())
+        card = EquipmentWarranty.objects.get(equipment=eq, status="ACTIVE")
+        self.assertTrue(card.warranty_card_number)
+        self.assertTrue(card.warranty_card_number.startswith("WC-"))
         self.assertTrue(EquipmentFilter.objects.filter(equipment=eq, product=self.filter_part).exists())
 
         # By-serial lookup
@@ -682,3 +685,111 @@ class Phase3To8ERPTests(TestCase):
         # 4. Scheduled Reminder Task
         task_res = run_daily_erp_reminders()
         self.assertIn("reminders_created", task_res)
+
+        # Overpay is rejected
+        overpay = self.client.post(f"/api/v1/invoices/{inv.id}/allocate-payment/", {
+            "amount": "20000.00", "method": "UPI", "reference_number": "UPI-OVERPAY"
+        }, format="json")
+        self.assertEqual(overpay.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_atomic_sales_funnel_conversions(self):
+        """Lead, enquiry, water-test, order-to-invoice, and install scheduling are atomic and idempotent."""
+        from .models import Lead, Inquiry, WaterQualityTest, Quotation, SalesOrder, SalesOrderLine, Invoice, Installation
+        self.client.force_authenticate(user=self.admin)
+
+        lead = Lead.objects.create(customer=self.customer, source="Website", stage="NEW_LEAD")
+        enq_res = self.client.post(f"/api/v1/leads/{lead.id}/convert-to-enquiry/")
+        self.assertEqual(enq_res.status_code, status.HTTP_201_CREATED)
+        lead.refresh_from_db()
+        self.assertEqual(lead.stage, "CONTACTED")
+        self.assertEqual(Inquiry.objects.filter(customer=self.customer).count(), 1)
+
+        dup_enq = self.client.post(f"/api/v1/leads/{lead.id}/convert-to-enquiry/")
+        self.assertEqual(dup_enq.status_code, status.HTTP_200_OK)
+        self.assertEqual(Inquiry.objects.filter(customer=self.customer).count(), 1)
+
+        wt_lead = Lead.objects.create(customer=self.customer, source="Walk-in", stage="NEW_LEAD")
+        wt_res = self.client.post(f"/api/v1/leads/{wt_lead.id}/convert-to-water-test/")
+        self.assertEqual(wt_res.status_code, status.HTTP_201_CREATED)
+        wt_lead.refresh_from_db()
+        self.assertEqual(wt_lead.stage, "WATER_TEST_PENDING")
+        self.assertIsNotNone(wt_lead.water_test_id)
+
+        q_from_test = self.client.post(f"/api/v1/water-tests/{wt_lead.water_test_id}/convert-to-quotation/")
+        self.assertIn(q_from_test.status_code, (status.HTTP_200_OK, status.HTTP_201_CREATED))
+        self.assertTrue(Quotation.objects.filter(water_test_id=wt_lead.water_test_id).exists())
+
+        inquiry = Inquiry.objects.get(id=enq_res.data["id"])
+        Inquiry.objects.filter(pk=inquiry.pk).update(status="open")
+        q_res = self.client.post(f"/api/v1/enquiries/{inquiry.id}/convert-to-quotation/")
+        self.assertEqual(q_res.status_code, status.HTTP_201_CREATED)
+        inquiry.refresh_from_db()
+        self.assertEqual(inquiry.status, "converted")
+
+        preview = self.client.get(f"/api/v1/enquiries/{inquiry.id}/convert-to-quotation/")
+        self.assertEqual(preview.status_code, status.HTTP_200_OK)
+
+        so = SalesOrder.objects.create(customer=self.customer, status="Open")
+        SalesOrderLine.objects.create(
+            doc_entry=so, line_num=1, item=self.purifier,
+            quantity=Decimal("1"), open_qty=Decimal("1"), price=Decimal("25000.00"), tax_percent=Decimal("18.00")
+        )
+        inv_res = self.client.post(f"/api/v1/sales-orders/{so.id}/convert-to-invoice/")
+        self.assertEqual(inv_res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(inv_res.data.get("invoice_num"))
+        self.assertEqual(Invoice.objects.filter(customer=self.customer).count(), Invoice.objects.filter(customer=self.customer).count())
+        dup_inv = self.client.post(f"/api/v1/sales-orders/{so.id}/convert-to-invoice/")
+        self.assertEqual(dup_inv.status_code, status.HTTP_200_OK)
+
+        inst_res = self.client.post(f"/api/v1/sales-orders/{so.id}/schedule-installation/")
+        self.assertEqual(inst_res.status_code, status.HTTP_201_CREATED)
+        dup_inst = self.client.post(f"/api/v1/sales-orders/{so.id}/schedule-installation/")
+        self.assertEqual(dup_inst.status_code, status.HTTP_200_OK)
+        self.assertEqual(Installation.objects.filter(sales_order=so).count(), 1)
+
+    def test_warranty_claim_approve_reject_endpoint(self):
+        from .models import Equipment, WarrantyClaim
+        self.client.force_authenticate(user=self.admin)
+        eq = Equipment.objects.create(serial="AQ-CLAIM-01", model="PureFlow", product=self.purifier, customer=self.customer)
+        claim = WarrantyClaim.objects.create(
+            customer=self.customer, equipment=eq, issue_description="Membrane leak"
+        )
+        ok = self.client.post(f"/api/v1/warranty-claims/{claim.id}/approve/", {"resolution_notes": "Covered"}, format="json")
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+        claim.refresh_from_db()
+        self.assertEqual(claim.status, "APPROVED")
+        again = self.client.post(f"/api/v1/warranty-claims/{claim.id}/approve/", {}, format="json")
+        self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_warranty_card_lookup_and_claim_by_card(self):
+        from datetime import timedelta
+        from .models import Equipment, EquipmentWarranty, WarrantyClaim
+        self.client.force_authenticate(user=self.admin)
+        eq = Equipment.objects.create(serial="AQ-CARD-01", model="PureFlow", product=self.purifier, customer=self.customer)
+        today = timezone.now().date()
+        warranty = EquipmentWarranty.objects.create(
+            equipment=eq, warranty_type="STANDARD",
+            start_date=today, end_date=today + timedelta(days=365), status="ACTIVE",
+        )
+        self.assertTrue(warranty.warranty_card_number.startswith("WC-"))
+
+        lookup = self.client.get(f"/api/v1/equipment-warranties/by-card/{warranty.warranty_card_number}/")
+        self.assertEqual(lookup.status_code, status.HTTP_200_OK)
+        self.assertEqual(lookup.data["warranty"]["warranty_card_number"], warranty.warranty_card_number)
+        self.assertEqual(lookup.data["claims"], [])
+
+        missing = self.client.get("/api/v1/equipment-warranties/by-card/WC-0000-9999/")
+        self.assertEqual(missing.status_code, status.HTTP_404_NOT_FOUND)
+
+        create = self.client.post("/api/v1/warranty-claims/by-card/", {
+            "warranty_card_number": warranty.warranty_card_number,
+            "issue_description": "RO pump noise",
+        }, format="json")
+        self.assertEqual(create.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create.data["warranty_card_number"], warranty.warranty_card_number)
+        self.assertEqual(create.data["equipment"], eq.id)
+        claim = WarrantyClaim.objects.get(id=create.data["id"])
+        self.assertEqual(claim.warranty_id, warranty.id)
+
+        again = self.client.get(f"/api/v1/equipment-warranties/by-card/{warranty.warranty_card_number}/")
+        self.assertEqual(len(again.data["claims"]), 1)

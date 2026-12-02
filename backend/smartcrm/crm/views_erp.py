@@ -35,9 +35,11 @@ from .serializers import (
 )
 from .permissions import (
     IsAdmin, IsSalesUser, IsServiceManager, IsTechnicianUser,
-    IsInventoryManager, IsAccountantUser
+    IsInventoryManager, IsAccountantUser, RoleBasedAccessPermission,
+    TechnicianObjectPermission,
 )
 from .services.sales_service import convert_quotation_to_sales_order, record_payment_allocation
+from .services.amc_service import renew_amc_contract, decide_warranty_claim, find_warranty_by_card
 from .services.inventory_service import (
     receive_purchase_order, reserve_stock, release_stock_reservation,
     transfer_stock, adjust_stock
@@ -47,7 +49,6 @@ from .services.service_management import (
     assign_service_call, start_service_visit, consume_part_in_service,
     resolve_service_call, close_service_call
 )
-from .services.amc_service import renew_amc_contract
 
 
 # ============================================================
@@ -65,7 +66,8 @@ class SupplierViewSet(viewsets.ModelViewSet):
 class WarehouseViewSet(viewsets.ModelViewSet):
     queryset = Warehouse.objects.filter(is_active=True).order_by("name")
     serializer_class = WarehouseSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["inventory_manager", "service_manager"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ["branch", "is_main"]
     search_fields = ["name", "code", "city"]
@@ -107,7 +109,8 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
 class StockViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Stock.objects.all().select_related("warehouse", "product").order_by("warehouse", "product")
     serializer_class = StockSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["inventory_manager"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ["warehouse", "product"]
     search_fields = ["product__product_code", "product__name", "warehouse__name"]
@@ -152,7 +155,8 @@ class StockViewSet(viewsets.ReadOnlyModelViewSet):
 
 class TechnicianStockViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = TechnicianStockSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["inventory_manager", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ["technician", "product"]
     search_fields = ["product__product_code", "product__name", "technician__name"]
@@ -230,7 +234,8 @@ class StockAdjustmentViewSet(viewsets.ModelViewSet):
 
 class InstallationViewSet(viewsets.ModelViewSet):
     serializer_class = InstallationSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission, TechnicianObjectPermission]
+    allowed_roles = ["office_staff", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ["status", "customer", "assigned_technician"]
     search_fields = ["installation_num", "customer__name"]
@@ -285,9 +290,10 @@ class InstallationViewSet(viewsets.ModelViewSet):
 
 
 class EquipmentLifecycleViewSet(viewsets.ModelViewSet):
-    queryset = Equipment.objects.filter(is_active=True).select_related("customer", "customer_site", "product").order_by("-id")
+    queryset = Equipment.objects.filter(is_active=True).select_related("customer", "customer_site", "product").prefetch_related("warranties").order_by("-id")
     serializer_class = EquipmentDetailSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["office_staff", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ["status", "customer", "product"]
     search_fields = ["serial", "model", "customer__name"]
@@ -312,9 +318,27 @@ class EquipmentLifecycleViewSet(viewsets.ModelViewSet):
 
 
 class EquipmentWarrantyViewSet(viewsets.ModelViewSet):
-    queryset = EquipmentWarranty.objects.all().select_related("equipment").order_by("-end_date")
+    queryset = EquipmentWarranty.objects.all().select_related("equipment", "equipment__customer", "equipment__product").order_by("-end_date")
     serializer_class = EquipmentWarrantySerializer
     permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter]
+    filterset_fields = ["status", "warranty_type", "equipment"]
+    search_fields = ["warranty_card_number", "equipment__serial", "equipment__customer__name"]
+
+    @action(detail=False, methods=["get"], url_path=r"by-card/(?P<card_number>[^/]+)")
+    def by_card(self, request, card_number=None):
+        try:
+            warranty = find_warranty_by_card(card_number)
+        except ValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        claims = WarrantyClaim.objects.filter(
+            Q(warranty=warranty) | Q(equipment=warranty.equipment),
+            is_active=True,
+        ).select_related("equipment", "customer", "warranty").order_by("-created_at")
+        return Response({
+            "warranty": EquipmentWarrantySerializer(warranty).data,
+            "claims": WarrantyClaimSerializer(claims, many=True).data,
+        }, status=status.HTTP_200_OK)
 
 
 class EquipmentReadingViewSet(viewsets.ModelViewSet):
@@ -348,7 +372,8 @@ class ServiceTicketActionViewSet(viewsets.ModelViewSet):
     Enforces technician object-level restrictions and workflow state machine.
     """
     serializer_class = ServiceCallDetailSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission, TechnicianObjectPermission]
+    allowed_roles = ["office_staff", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["status", "workflow_status", "service_category", "priority", "assigned_technician", "customer"]
     search_fields = ["call_num", "customer__name", "equipment", "problem_description"]
@@ -365,6 +390,18 @@ class ServiceTicketActionViewSet(viewsets.ModelViewSet):
                 return qs.filter(assigned_technician=tech)
             return qs.none()
         return qs
+
+    def update(self, request, *args, **kwargs):
+        sc = self.get_object()
+        if sc.is_locked:
+            return Response({"error": "Ticket is closed and locked."}, status=status.HTTP_400_BAD_REQUEST)
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        sc = self.get_object()
+        if sc.is_locked:
+            return Response({"error": "Ticket is closed and locked."}, status=status.HTTP_400_BAD_REQUEST)
+        return super().partial_update(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="assign")
     def assign(self, request, pk=None):
@@ -450,6 +487,8 @@ class ServiceTicketActionViewSet(viewsets.ModelViewSet):
             return Response(ServiceCallDetailSerializer(closed).data, status=status.HTTP_200_OK)
         except PermissionDenied as e:
             return Response({"error": str(e)}, status=status.HTTP_403_FORBIDDEN)
+        except ValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=True, methods=["post"], url_path="feedback")
     def feedback(self, request, pk=None):
@@ -497,7 +536,8 @@ class MaintenancePlanViewSet(viewsets.ModelViewSet):
 class ServiceReminderViewSet(viewsets.ModelViewSet):
     queryset = ServiceReminder.objects.all().select_related("customer", "equipment").order_by("due_date")
     serializer_class = ServiceReminderSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["office_staff", "service_manager", "technician"]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["reminder_type", "status", "customer"]
 
@@ -515,29 +555,56 @@ class AMCVisitViewSet(viewsets.ModelViewSet):
 
 
 class WarrantyClaimViewSet(viewsets.ModelViewSet):
-    queryset = WarrantyClaim.objects.filter(is_active=True).select_related("equipment", "customer").order_by("-created_at")
+    queryset = WarrantyClaim.objects.filter(is_active=True).select_related("equipment", "customer", "warranty").order_by("-created_at")
     serializer_class = WarrantyClaimSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [DjangoFilterBackend]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["office_staff", "service_manager"]
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ["status", "customer", "equipment"]
+    search_fields = ["claim_number", "issue_description", "customer__name", "warranty__warranty_card_number", "equipment__serial"]
+
+    @action(detail=False, methods=["post"], url_path="by-card")
+    def create_by_card(self, request):
+        card = request.data.get("warranty_card_number")
+        try:
+            warranty = find_warranty_by_card(card)
+        except ValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        payload = {
+            "warranty_card_number": warranty.warranty_card_number,
+            "issue_description": request.data.get("issue_description", ""),
+            "claim_date": request.data.get("claim_date") or timezone.now().date().isoformat(),
+        }
+        if request.data.get("faulty_part"):
+            payload["faulty_part"] = request.data.get("faulty_part")
+        if request.data.get("resolution_notes"):
+            payload["resolution_notes"] = request.data.get("resolution_notes")
+        serializer = WarrantyClaimSerializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="approve")
     def approve(self, request, pk=None):
         claim = self.get_object()
-        claim.status = "APPROVED"
-        claim.approved_by = request.user
-        claim.resolution_notes = request.data.get("resolution_notes", "Approved under warranty")
-        claim.save()
-        return Response(WarrantyClaimSerializer(claim).data, status=status.HTTP_200_OK)
+        try:
+            updated = decide_warranty_claim(
+                claim, "approve", request.data.get("resolution_notes", "Approved under warranty"), user=request.user
+            )
+            return Response(WarrantyClaimSerializer(updated).data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=True, methods=["post"], url_path="reject")
     def reject(self, request, pk=None):
         claim = self.get_object()
-        claim.status = "REJECTED"
-        claim.approved_by = request.user
-        claim.resolution_notes = request.data.get("resolution_notes", "Rejected")
-        claim.save()
-        return Response(WarrantyClaimSerializer(claim).data, status=status.HTTP_200_OK)
+        try:
+            updated = decide_warranty_claim(
+                claim, "reject", request.data.get("resolution_notes", "Rejected"), user=request.user
+            )
+            return Response(WarrantyClaimSerializer(updated).data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 # ============================================================
@@ -581,7 +648,8 @@ class QuotationConversionActionView(viewsets.ViewSet):
 
 
 class InvoicePaymentAllocationView(viewsets.ViewSet):
-    permission_classes = [IsAccountantUser]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["accountant", "office_staff"]
 
     @action(detail=True, methods=["post"], url_path="allocate-payment")
     def allocate_payment(self, request, pk=None):
@@ -622,7 +690,8 @@ class AMCRenewalViewSet(viewsets.ViewSet):
 
 class ReportsViewSet(viewsets.ViewSet):
     """Real database-backed ERP reports."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [RoleBasedAccessPermission]
+    allowed_roles = ["accountant", "service_manager", "inventory_manager"]
 
     @action(detail=False, methods=["get"], url_path="sales")
     def sales(self, request):

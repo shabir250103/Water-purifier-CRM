@@ -48,13 +48,20 @@ export const Quotations = () => {
 
   const openEdit = (row) => {
     setEditingQuotId(row.id);
+    const existing = (row.items || []).map((l) => ({
+      item: l.item || '',
+      quantity: l.quantity || 1,
+      price: l.price || 0,
+      discount_percent: l.discount_percent || 0,
+      tax_percent: l.tax_percent || 18,
+    }));
     setQuotForm({
       customer: row.customer || '',
       status: row.status || 'Open',
       installation_charges: row.installation_charges || '0',
       transportation_charges: row.transportation_charges || '0',
       overall_discount: row.overall_discount || '0',
-      lines: []
+      lines: existing.length ? existing : [{ item: '', quantity: 1, price: 0, discount_percent: 0, tax_percent: 18 }],
     });
     setQuotModal(true);
   };
@@ -82,6 +89,7 @@ export const Quotations = () => {
           installation_charges: quotForm.installation_charges || 0,
           transportation_charges: quotForm.transportation_charges || 0,
           overall_discount: quotForm.overall_discount || 0,
+          items: quotForm.lines.map((l, i) => ({ ...l, line_num: i + 1 })),
         });
         setMsg('Quotation updated.');
       } else {
